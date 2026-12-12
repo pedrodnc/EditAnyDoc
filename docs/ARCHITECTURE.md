@@ -1,6 +1,6 @@
 # Arquitectura
 
-El navegador usa React y PDF.js. Vite sirve los recursos locales del visor y reenvía `/api` a FastAPI en el puerto 8000. PyMuPDF trabaja detrás del módulo PDF. El perfil local del navegador guarda borradores por UUID, página, selección, zoom, propiedades de edición e historial reversible. La raíz de trabajo guarda originales, OCR y copias.
+El navegador usa React y PDF.js. FastAPI sirve la aplicación compilada y la API en loopback en producción. En desarrollo, Vite sirve los recursos locales del visor y reenvía `/api` a FastAPI. El launcher Windows y los comandos de terminal comparten el controlador de servicios. PyMuPDF trabaja detrás del módulo PDF. El perfil local del navegador guarda borradores por UUID, página, selección, zoom, propiedades de edición e historial reversible. La raíz de trabajo guarda originales, OCR y copias. [Arquitectura de arranque](PHASE6.md)
 
 | Ruta HTTP | Función |
 |---|---|

@@ -12,7 +12,7 @@ Se eligió **ComfyUI Portable NVIDIA v0.48.0**. El paquete fija una combinación
 .\scripts\start.ps1
 ```
 
-Abre [Local Document Studio](http://127.0.0.1:5173) y entra en **Estudio IA**. Al terminar:
+Abre el editor desde el launcher y entra en **Estudio IA**. Puedes iniciar ComfyUI desde esa pantalla o desde el panel de Windows. Al terminar, usa **Detener ComfyUI** en el launcher o detén el motor desde PowerShell.
 
 ```powershell
 .\scripts\stop.ps1

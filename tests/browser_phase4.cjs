@@ -11,7 +11,7 @@ const fixture = (code) => execFileSync(python, ['-c', code], { cwd: repo, maxBuf
 const pdf = fixture("from tests.synthetic import sample_pdf; import sys; sys.stdout.buffer.write(sample_pdf('native'))")
 const png = fixture("from tests.measure_visual import graphic, png; import sys; sys.stdout.buffer.write(png(graphic()))")
 const sha = (data) => createHash('sha256').update(data).digest('hex')
-const url = 'http://127.0.0.1:5173'
+const url = process.env.LDS_URL || 'http://127.0.0.1:5173'
 const offline = process.argv.includes('--offline')
 const evidence = process.env.LDS_BROWSER_EVIDENCE
 

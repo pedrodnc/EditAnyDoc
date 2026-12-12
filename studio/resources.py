@@ -115,12 +115,14 @@ class GpuCoordinator:
                 "para intentar este trabajo. El editor sigue disponible.",
             )
 
-    def snapshot(self, comfy_pid):
+    def snapshot(self, comfy_pid, *, studio_pids=None):
         devices = self.devices()
         compute = nvidia_rows("--query-compute-apps=gpu_uuid,pid,used_memory")
         with self.lock:
             owner, workers = self.owner, set(self.workers)
-        managed = {comfy_pid: "comfyui"} if comfy_pid is not None else {}
+        managed = dict(studio_pids or {})
+        if comfy_pid is not None:
+            managed[comfy_pid] = "comfyui"
         for pid in workers:
             try:
                 managed.update(

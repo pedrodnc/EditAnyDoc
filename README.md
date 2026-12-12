@@ -4,22 +4,18 @@ Aplicación web local para inspeccionar y anotar PDF, reconocer texto en escanea
 
 ## Arranque en Windows
 
-Requisitos del proyecto: uv 0.13.14, CPython 3.12.16 instalado por uv y Node.js 26.15.0 LTS con npm. Desde PowerShell:
+Prepara el entorno y la compilación desde la raíz del repositorio. Usa uv, el Python 3.12 del proyecto y Node.js con npm.
 
 ```powershell
-Set-Location '<ruta-del-repositorio>'
 uv sync --locked
 npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run build
+.\scripts\install-shortcut.ps1
 ```
 
-Desde PowerShell 7, inicia y detén ambos servicios con estos scripts:
+Abre **Local Document Studio** desde el escritorio y pulsa **Iniciar Studio**. El navegador predeterminado abre el editor en el puerto 8000. El panel permite abrirlo de nuevo, iniciar ComfyUI bajo demanda, consultar el diagnóstico y detener los servicios. Usa `.\scripts\remove-shortcut.ps1` para retirar el acceso directo.
 
-```powershell
-.\scripts\start.ps1
-.\scripts\stop.ps1
-```
-
-Abre [127.0.0.1:5173](http://127.0.0.1:5173). El arranque comprueba los puertos 8000 y 5173. La parada verifica la identidad y hora de inicio de los procesos registrados por Studio.
+Puedes abrir el panel directamente con `.\scripts\launcher.ps1`. Desde terminal, ejecuta `.\scripts\start.ps1 -Production` para producción o `.\scripts\start.ps1` para desarrollo con Vite. El acceso de desarrollo predeterminado es el puerto 5173. Ambos modos usan `.\scripts\stop.ps1` para parar los servicios registrados. [Configuración y mantenimiento de Windows](docs/PHASE6.md)
 
 Instala el OCR opcionalmente con `.\scripts\install-ocr.ps1`. Usa `-Uv <ruta-absoluta-a-uv.exe>` si uv está instalado fuera del PATH. El instalador solo descarga las dependencias CPU y tres pesos de inferencia. Las rutas predeterminadas están bajo `%USERPROFILE%\AI\tools\local-document-studio-ocr` y `%USERPROFILE%\AI\models\local-document-studio-ocr`.
 
@@ -41,7 +37,7 @@ npm.cmd run dev
 
 Abre [127.0.0.1:5173](http://127.0.0.1:5173). Para detener los servicios, pulsa `Ctrl+C` en la terminal de Vite y en la terminal de Uvicorn. Para servir la compilación localmente usa `npm.cmd run build` seguido de `npm.cmd run preview`; su URL es [127.0.0.1:4173](http://127.0.0.1:4173) y usa la misma API local.
 
-La raíz de datos predeterminada es `%USERPROFILE%\AI\work\local-document-studio`. Para cambiarla, copia `.env.example` a `.env` y edita la ruta. El script de arranque carga ese archivo al iniciar Uvicorn. Con el arranque en terminal, añade `--env-file .env` a los argumentos de Uvicorn. Mantén esa ruta fuera del repositorio.
+La raíz de datos predeterminada es `%USERPROFILE%\AI\work\local-document-studio`. Usa **Configuración** en el launcher para cambiarla o asignar una carpeta de exportaciones. Studio admite las rutas históricas de `.env`. Mantén los datos fuera del repositorio.
 
 ## Uso
 
@@ -64,7 +60,7 @@ Instala el entorno opcional con `.\scripts\install-restoration.ps1` y conserva e
 
 ## Estudio IA
 
-Para generar diseños o editar imágenes propias y plantillas gráficas autorizadas, instala ComfyUI Portable con `.\scripts\install-comfyui.ps1` y arráncalo en Windows con `.\scripts\start-comfyui.ps1`. Desde **Estudio IA**, elige un workflow, escribe una instrucción y configura las dimensiones y la semilla. Puedes volver a un resultado en el historial, compararlo con la imagen importada y exportar un PNG con metadatos de procedencia. Detén el motor con `.\scripts\stop-comfyui.ps1`.
+Para generar diseños o editar imágenes propias y plantillas gráficas autorizadas, usa **Iniciar ComfyUI** en el launcher o en **Estudio IA**. En un equipo nuevo, `.\scripts\install-comfyui.ps1` prepara el entorno opcional y sus pesos. Después de arrancar, elige un workflow, escribe una instrucción y configura las dimensiones y la semilla. Puedes volver a un resultado en el historial, compararlo con la imagen importada y exportar un PNG con metadatos de procedencia. Detén el motor desde el launcher. También puedes usar `.\scripts\start-comfyui.ps1` y `.\scripts\stop-comfyui.ps1` desde la terminal.
 
 [Instalación, arquitectura, modelo y límites de Estudio IA](docs/VISUAL.md) · [Mediciones históricas](docs/TESTING.md#estudio-ia-fase-4)
 

@@ -56,6 +56,10 @@ class Artifacts:
         self.store = store
         self.root = store.root / "artifacts"
         self.exports = self.root / "exports"
+        self.export_store = store.export_store or store
+        self.export_root = (
+            self.export_store.root / "artifacts" if store.export_store else self.exports
+        )
 
     def folder(self, section: str, key: UUID):
         return self.store._checked(self.root / section / key.hex)
@@ -104,33 +108,42 @@ class Artifacts:
             "settings": settings,
             "download": f"/api/artifacts/exports/{key}",
         }
-        with self.store.staging() as stage:
+        self.export_store.create_root()
+        with self.export_store.staging() as stage:
             output = stage / "copy.bin"
             output.write_bytes(data)
             record["sha256"] = self.store.hash_pdf(output)
             self.store.write_json(stage / "record.json", record)
-            destination = self.folder("exports", key)
+            destination = self.export_store._checked(self.export_root / key.hex)
             destination.parent.mkdir(parents=True, exist_ok=True)
             stage.rename(destination)
         return record
 
     def export_record(self, key: UUID):
-        folder = self.folder("exports", key)
-        record = json.loads(self.store._checked(folder / "record.json").read_text("utf-8"))
-        return self.store._checked(folder / "copy.bin"), record
+        target = self.export_store
+        folder = target._checked(self.export_root / key.hex)
+        if target is not self.store and not (folder / "record.json").is_file():
+            target = self.store
+            folder = self.folder("exports", key)
+        record = json.loads(target._checked(folder / "record.json").read_text("utf-8"))
+        return target._checked(folder / "copy.bin"), record
 
     def list_exports(self):
         records = []
-        for path in self.exports.glob("*/record.json"):
+        roots = [(self.store, self.exports)]
+        if self.export_store is not self.store:
+            roots.append((self.export_store, self.export_root))
+        for target, root in roots:
+            for path in root.glob("*/record.json"):
+                try:
+                    meta = target._checked(path)
+                    records.append((meta.stat().st_mtime_ns, json.loads(meta.read_text("utf-8"))))
+                except (FileNotFoundError, ValueError):
+                    continue
+        for target, output, document in self.store.pdf_exports():
             try:
-                meta = self.store._checked(path)
-                records.append((meta.stat().st_mtime_ns, json.loads(meta.read_text("utf-8"))))
-            except (FileNotFoundError, ValueError):
-                continue
-        for output in self.store.root.glob("*/exports/*.pdf"):
-            try:
-                output = self.store._checked(output)
-                document_id = UUID(hex=output.parent.parent.name)
+                output = target._checked(output)
+                document_id = UUID(hex=document)
                 export_id = UUID(hex=output.stem)
                 _, original = self.store.document(document_id)
                 record = {

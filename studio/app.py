@@ -11,17 +11,20 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.staticfiles import StaticFiles
 
 from .artifacts import Artifacts
 from .artifacts import routes as artifact_routes
 from .comfy import ComfyError
+from .config import ROOT, load_settings
 from .contracts import ExportRequest
 from .export_policy import download_name
-from .ocr import OcrError, OcrService
+from .ocr import OCR_LOCK, OcrError, OcrService
 from .pdf import PdfError, inspect_document, inspect_page, render_page
 from .resources import GpuCoordinator, managed_listener
 from .restoration import RestorationService
 from .restoration import routes as restoration_routes
+from .services import ServiceError, Services
 from .storage import MAX_PDF_BYTES, DocumentStore, pdf_name
 from .template import checked_copy
 from .visual import VisualService
@@ -34,25 +37,52 @@ def local_mutation(request: Request):
         raise HTTPException(403, "Solicitud local no reconocida.")
 
 
-def create_app(work_dir: Path | None = None, *, comfy_client=None, comfy_runtime=None) -> FastAPI:
-    default = Path.home() / "AI" / "work" / "local-document-studio"
-    store = DocumentStore(work_dir or Path(os.environ.get("LDS_WORK_DIR", default)))
-
-    ocr = OcrService(store)
+def create_app(
+    work_dir: Path | None = None,
+    *,
+    comfy_client=None,
+    comfy_runtime=None,
+    settings=None,
+    frontend_dist=None,
+    managed=False,
+) -> FastAPI:
+    if work_dir is None and settings is None:
+        settings = load_settings()
+    store = DocumentStore(work_dir or settings.work_dir, settings.export_dir if settings else None)
+    services = Services(settings) if settings else None
+    ocr = OcrService(store, settings=settings)
     artifacts = Artifacts(store)
     gpu = GpuCoordinator()
-    visual = VisualService(store, comfy_client, comfy_runtime, gpu=gpu, artifacts=artifacts)
-    restoration = RestorationService(store, ocr, gpu=gpu, visual=visual, artifacts=artifacts)
+    visual = VisualService(
+        store,
+        comfy_client,
+        comfy_runtime or (settings.comfy_runtime if settings else None),
+        gpu=gpu,
+        artifacts=artifacts,
+        services=services if comfy_runtime is None else None,
+    )
+    restoration = RestorationService(
+        store,
+        ocr,
+        gpu=gpu,
+        visual=visual,
+        artifacts=artifacts,
+        settings=settings,
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         store.create_root()
+        if store.export_store:
+            store.export_store.create_root()
         visual.initialize()
         try:
             yield
         finally:
             await run_in_threadpool(restoration.close)
             await run_in_threadpool(visual.close)
+            if managed and services:
+                await run_in_threadpool(services.stop, "comfyui")
 
     app = FastAPI(title="Local Document Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
@@ -109,13 +139,51 @@ def create_app(work_dir: Path | None = None, *, comfy_client=None, comfy_runtime
 
     @app.get("/api/resources")
     def resources():
-        pid = managed_listener(visual.runtime, visual.client.port)
+        pid = (
+            services.listener("comfyui", settings.comfy_port)
+            if services
+            else managed_listener(visual.runtime, visual.client.port)
+        )
         status = visual.availability()
         return gpu.snapshot(pid) | {
             "comfyui_ready": status["ready"],
             "restoration": restoration.engines(),
             "ocr_ready": ocr.available(),
         }
+
+    @app.get("/api/runtime")
+    def runtime_status():
+        return {
+            "ocr": OCR_LOCK.locked(),
+            "restoration": bool(restoration.thread and restoration.thread.is_alive()),
+            "visual": visual.active is not None,
+            "gpu_owner": gpu.owner,
+            "comfy_on_demand": bool(managed and settings and settings.comfy_on_demand),
+            "engines": {
+                "OCR": ocr.available(),
+                **{
+                    ("SwinIR" if item["id"] == "swinir" else "OpenCV"): item["available"]
+                    for item in restoration.engines()
+                },
+            },
+        }
+
+    if managed and settings and settings.comfy_on_demand:
+
+        @app.post("/api/runtime/comfyui", dependencies=[Depends(local_mutation)])
+        def start_comfyui():
+            gpu.reserve("comfyui")
+            try:
+                return services.start("comfyui")
+            except ServiceError as exc:
+                raise HTTPException(503, str(exc)) from exc
+            finally:
+                gpu.release("comfyui")
+
+        @app.delete("/api/runtime/comfyui", dependencies=[Depends(local_mutation)])
+        def cancel_comfyui_start():
+            services.cancel_start("comfyui")
+            return {"status": "ok"}
 
     @app.get("/api/health")
     def health():
@@ -227,7 +295,7 @@ def create_app(work_dir: Path | None = None, *, comfy_client=None, comfy_runtime
         if not store.matches_original(original, record):
             raise HTTPException(409, "El archivo original cambió desde su importación.")
         export_id = uuid4()
-        output = store.export_path(original, export_id)
+        output = store.export_path(original, export_id, new=True)
         temporary = output.with_suffix(".tmp")
         try:
             with temporary.open("xb") as stream:
@@ -246,7 +314,19 @@ def create_app(work_dir: Path | None = None, *, comfy_client=None, comfy_runtime
         name = download_name("pdf", export_id, stem=Path(record["name"]).stem)
         return FileResponse(output, media_type="application/pdf", filename=name)
 
+    if frontend_dist is not None:
+        dist = Path(frontend_dist)
+        app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+        app.mount("/pdfjs", StaticFiles(directory=dist / "pdfjs"), name="pdfjs")
+
+        @app.get("/", include_in_schema=False)
+        def frontend():
+            return FileResponse(dist / "index.html")
+
     return app
 
 
-app = create_app()
+app = create_app(
+    frontend_dist=ROOT / "frontend/dist" if os.environ.get("LDS_SERVE_DIST") == "1" else None,
+    managed=os.environ.get("LDS_MANAGED_API") == "1",
+)

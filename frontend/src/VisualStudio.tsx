@@ -47,6 +47,8 @@ export function VisualStudio({ visible, linkedImage }: { visible: boolean; linke
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [hasMore, setHasMore] = useState(false)
+  const [onDemand, setOnDemand] = useState(false)
+  const [starting, setStarting] = useState(false)
   const active = jobs.find(isActive)
   const job = jobs.find((entry) => entry.id === selected)
   const allowed = status?.models.find((entry) => entry.id === model)?.workflows ?? []
@@ -66,6 +68,8 @@ export function VisualStudio({ visible, linkedImage }: { visible: boolean; linke
       catch { if (!controller.signal.aborted) setStatus(undefined) }
     }
     void refresh()
+    void json<{ comfy_on_demand: boolean }>('/api/runtime', { signal: controller.signal })
+      .then((runtime) => setOnDemand(runtime.comfy_on_demand)).catch(() => undefined)
     const timer = window.setInterval(() => void refresh(), 5000)
     void json<Job[]>(base + '/jobs', { signal: controller.signal }).then((items) => {
       setJobs(items)
@@ -112,6 +116,21 @@ export function VisualStudio({ visible, linkedImage }: { visible: boolean; linke
     })
   }
 
+  async function startComfy() {
+    setError('')
+    setStarting(true)
+    try {
+      await json('/api/runtime/comfyui', { method: 'POST', headers: mutation })
+      setStatus(await json<Status>(base + '/status'))
+    } catch (failure) { setError(errorText(failure)) }
+    finally { setStarting(false) }
+  }
+
+  async function cancelComfyStart() {
+    try { await json('/api/runtime/comfyui', { method: 'DELETE', headers: mutation }) }
+    catch (failure) { setError(errorText(failure)) }
+  }
+
   async function start() {
     const created = await json<Job>(base + '/jobs', {
       method: 'POST', headers: { ...mutation, 'Content-Type': 'application/json' },
@@ -153,6 +172,12 @@ export function VisualStudio({ visible, linkedImage }: { visible: boolean; linke
     </div>
     <div className="visual-layout">
       <form className="visual-card visual-form" onSubmit={(event) => { event.preventDefault(); void perform(start) }}>
+        {onDemand && !status?.available && <div className="visual-task">
+          {starting ? <>
+            <span role="status">Iniciando ComfyUI…</span>
+            <button type="button" className="button" onClick={() => void cancelComfyStart()}>Cancelar arranque</button>
+          </> : <button type="button" className="button" onClick={() => void startComfy()}>Iniciar ComfyUI</button>}
+        </div>}
         <label>Modelo<select value={model} onChange={(event) => setModel(event.target.value)}>
           {status?.models.length ? status.models.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)
             : <option value="flux2-klein-4b">FLUX.2 [klein] 4B · FP8</option>}

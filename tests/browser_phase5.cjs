@@ -8,7 +8,7 @@ const { chromium } = require(process.env.LDS_PLAYWRIGHT_MODULE || 'playwright-co
 const repo = path.resolve(__dirname, '..')
 const python = path.join(repo, '.venv', 'Scripts', 'python.exe')
 const fixture = (code) => execFileSync(python, ['-c', code], { cwd: repo, maxBuffer: 8 * 1024 * 1024 })
-const url = 'http://127.0.0.1:5173'
+const url = process.env.LDS_URL || 'http://127.0.0.1:5173'
 const docxMime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 const docx = fixture('from tests.test_phase5 import sample_docx; import sys; sys.stdout.buffer.write(sample_docx())')
 const pdf = fixture("from tests.synthetic import sample_pdf; import sys; sys.stdout.buffer.write(sample_pdf('native','scanned','rotated'))")

@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import connect
 
-from .comfy import MODEL_FILES, ComfyClient, ComfyError, execution_error
+from .comfy import MODEL_FILES, PORT, ComfyClient, ComfyError, execution_error
 from .export_policy import png_export
 from .imaging import IMAGE_TYPES, open_image
 from .storage import MAX_PDF_BYTES
@@ -74,10 +74,16 @@ def png_bytes(image, metadata=None):
 
 
 class VisualService:
-    def __init__(self, store, client=None, runtime=None, *, gpu=None, artifacts=None):
+    def __init__(
+        self, store, client=None, runtime=None, *, gpu=None, artifacts=None, services=None
+    ):
         self.store = store
         self.runtime = runtime or Path.home() / "AI" / "work" / "local-document-studio-comfyui"
-        self.client = client or ComfyClient(runtime=self.runtime)
+        self.client = client or ComfyClient(
+            services.settings.comfy_port if services else PORT,
+            runtime=self.runtime,
+            services=services,
+        )
         self.managed_client = client is None
         self.gpu = gpu
         self.artifacts = artifacts

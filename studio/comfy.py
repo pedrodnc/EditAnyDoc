@@ -35,15 +35,21 @@ def execution_error(messages):
 
 
 class ComfyClient:
-    def __init__(self, port=PORT, *, runtime: Path | None = None):
+    def __init__(self, port=PORT, *, runtime: Path | None = None, services=None):
         self.port = port
         self.runtime = runtime
+        self.services = services
+
+    def managed_pid(self):
+        if self.services is not None:
+            return self.services.listener("comfyui", self.port)
+        return managed_listener(self.runtime, self.port) if self.runtime is not None else None
 
     def managed(self):
-        return self.runtime is not None and managed_listener(self.runtime, self.port) is not None
+        return self.managed_pid() is not None
 
     def require_managed(self):
-        if self.runtime is not None and not self.managed():
+        if (self.runtime is not None or self.services is not None) and not self.managed():
             raise ComfyError("La instancia de ComfyUI de Studio no está disponible.", "unavailable")
 
     def idle(self):

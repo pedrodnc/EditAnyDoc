@@ -14,7 +14,7 @@ const png = execFileSync(python, [
   '-c', "from tests.measure_restoration import fixture; import sys; fixture((820,610),23,0,0.1,0)[1].save(sys.stdout.buffer,'PNG')",
 ], { cwd: repo, maxBuffer: 8 * 1024 * 1024 })
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
-const url = 'http://127.0.0.1:5173'
+const url = process.env.LDS_URL || 'http://127.0.0.1:5173'
 const cpuOnly = process.argv.includes('--cpu-only')
 
 async function verify() {

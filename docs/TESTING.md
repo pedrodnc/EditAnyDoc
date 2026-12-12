@@ -154,3 +154,36 @@ node tests/browser_phase4.cjs --offline
 La suite de partida superó 85 pruebas. Tras adaptar las comprobaciones a la nueva política y añadir dos casos, la suite superó 87. Los casos nuevos cubren un PDF escaneado que se exporta sin operaciones con todos los píxeles intactos y una plantilla sintética que edita la antigua zona reservada al sello. Las pruebas adaptadas comprueban texto y partes del DOCX, dimensiones de imágenes, rasterizados de restauración y Estudio IA, hashes y metadatos de procedencia. Ruff, TypeScript y la compilación Vite pasaron con los lockfiles existentes.
 
 Chrome 159.0.8154.59 verificó con FastAPI y Vite reales los recorridos de PDF escaneado, plantilla PDF, DOCX, WebP a TIFF, composición PDF, OCR ES/EN y restauración OpenCV. Se reimportó la descarga PDF y se comprobó la igualdad exacta de los píxeles de las páginas sin operaciones. La prueba de Estudio IA se ejecutó en modo offline en Chrome. La ruta de exportación PNG se probó con un resultado sintético y se comprobó su igualdad exacta de píxeles con la vista previa. Evidencias en `%USERPROFILE%/AI/work/local-document-studio-exportaciones-20261212`.
+
+
+## Launcher de Windows (Fase 6)
+
+La referencia local de Fases 5 y 5.1 es `57a2796`. Pasaron las 87 pruebas de referencia antes de crearla. En Fase 6 pasaron 98 pruebas, con 11 nuevas para el ciclo de vida, inicio concurrente, identidad de procesos, puerto externo, recuperación de un registro obsoleto, cancelación, dependencias, configuración, presión GPU, frontend de producción y copias antiguas. También pasaron Ruff, su comprobación de formato, TypeScript y la compilación Vite.
+
+Se instaló y retiró el acceso directo, se volvió a instalar con su icono y se abrió el panel desde él. La comprobación de la ventana real ejercitó inicio, reinicio con cambio de PID, parada y diagnóstico. Con la apertura automática habilitada se observó el editor abierto en una ventana de Chrome. Chrome 159.0.8154.59 verificó en producción PDF nativo y escaneado, OCR ES/EN, edición de bloques, anotación, restauración CPU, DOCX, imágenes, composición, exportaciones e integridad del original. En desarrollo se repitieron los recorridos de PDF, Archivos y Estudio IA sin ComfyUI. La prueba de producción solicitó además un recurso de cada familia PDF.js y arrancó ComfyUI desde **Estudio IA**, comprobando el estado de disponibilidad. Los recorridos usaron documentos sintéticos y vigilaron errores de página y solicitudes fuera del origen.
+
+| Operación medida | Tiempo |
+| --- | ---: |
+| Editor de producción desde detenido | 1,016 s hasta respuesta de salud |
+| Reinicio desde el launcher | 0,391 s de parada y 1,000 s hasta salud del nuevo PID |
+| Parada del editor | 0,297 s con ComfyUI detenido |
+| ComfyUI Portable desde terminal | 31,641 s hasta salud en el primer arranque medido |
+| ComfyUI bajo demanda desde Chrome | 13,984 s hasta salud |
+| Parada de ComfyUI | 1,703–1,704 s, confirmada con parada ordenada |
+| Parada del editor con ComfyUI iniciado desde Chrome | 2,125 s en total, con ambos servicios cerrados |
+| Servidor Vite en desarrollo | 1,140 s de arranque y 0,203 s de parada, además de FastAPI |
+
+En reposo tras reiniciar, los tres procesos del entorno de la API sumaban 94,4 MiB de RAM residente y midieron 0 % de CPU en esa muestra corta. El launcher rondó los 124 MiB de RAM residente. Con ComfyUI listo y sin inferencia, los servicios sumaron alrededor de 1.100 MiB. En la lectura del editor había 16.823 de 32.690 MiB de RAM global disponibles, 14.712 de 16.311 MiB de VRAM global libres, GPU al 6 %, CPU global al 26,9 % y unos 179 GiB de disco libres. Se detectó cómputo externo y WDDM omitió la VRAM por PID. Los valores corresponden a muestras puntuales. Esta fase verificó disponibilidad y cierre de ComfyUI y dejó las inferencias y benchmarks de SwinIR y FLUX para una validación controlada posterior.
+
+Para repetir la verificación de producción, inicia el launcher o ejecuta `.\scripts\start.ps1 -Production`, apunta `LDS_PLAYWRIGHT_MODULE` al módulo existente y ejecuta estos comandos. La opción `--comfy` comprueba el arranque real cuando el Portable y sus pesos están disponibles.
+
+```powershell
+$env:LDS_URL = 'http://127.0.0.1:8000'
+node tests/browser_launcher.cjs
+node tests/browser_phase5.cjs
+node tests/browser_phase2.cjs
+node tests/browser_phase3.cjs --cpu-only
+node tests/browser_phase4.cjs --offline
+```
+
+La evidencia local está en `%USERPROFILE%\AI\work\lds-phase6-verification`. Los ajustes de verificación aíslan los documentos, registros, exportaciones y temporales de los datos de uso diario.

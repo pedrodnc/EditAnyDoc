@@ -9,7 +9,7 @@ const fixture = execFileSync(path.join(repo, '.venv', 'Scripts', 'python.exe'), 
   '-c', "from tests.synthetic import sample_pdf; import sys; sys.stdout.buffer.write(sample_pdf('native', 'scanned', 'scanned-en'))",
 ], { cwd: repo, maxBuffer: 8 * 1024 * 1024 })
 const digest = createHash('sha256').update(fixture).digest('hex')
-const url = 'http://127.0.0.1:5173'
+const url = process.env.LDS_URL || 'http://127.0.0.1:5173'
 
 async function verify() {
   const browser = await chromium.launch({ channel: 'chrome' })

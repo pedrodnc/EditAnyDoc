@@ -25,7 +25,7 @@ def compare_transcription(recognized: str, reference: str) -> bool:
 
 
 class OcrService:
-    def __init__(self, store: DocumentStore):
+    def __init__(self, store: DocumentStore, *, settings=None):
         self.store = store
         ai_root = Path.home() / "AI"
         self.python = Path(
@@ -36,6 +36,8 @@ class OcrService:
         self.models = Path(
             os.environ.get("LDS_OCR_MODELS", ai_root / "models/local-document-studio-ocr")
         )
+        if settings is not None:
+            self.python, self.models = settings.ocr_python, settings.ocr_models
 
     def cache_path(self, source: Path, sha256: str, page: int, language: str):
         return self.store.sidecar(

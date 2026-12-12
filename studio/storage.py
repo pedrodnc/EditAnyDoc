@@ -27,8 +27,9 @@ def pdf_name(value: str) -> str:
 
 
 class DocumentStore:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, export_root: Path | None = None):
         self.root = root.resolve()
+        self.export_store = DocumentStore(export_root) if export_root else None
 
     def create_root(self):
         self.root.mkdir(parents=True, exist_ok=True)
@@ -83,8 +84,22 @@ class DocumentStore:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def export_path(self, original: Path, export_id: UUID) -> Path:
-        return self._checked(original.parent / "exports" / f"{export_id.hex}.pdf")
+    def export_path(self, original: Path, export_id: UUID, *, new=False) -> Path:
+        filename = f"{export_id.hex}.pdf"
+        if target := self.export_store:
+            external = target._checked(target.root / "pdf" / original.parent.name / filename)
+            if new:
+                external.parent.mkdir(parents=True, exist_ok=True)
+            if new or external.is_file():
+                return external
+        return self._checked(original.parent / "exports" / filename)
+
+    def pdf_exports(self):
+        for output in self.root.glob("*/exports/*.pdf"):
+            yield self, output, output.parent.parent.name
+        if target := self.export_store:
+            for output in (target.root / "pdf").glob("*/*.pdf"):
+                yield target, output, output.parent.name
 
     @staticmethod
     def hash_pdf(path: Path) -> str:

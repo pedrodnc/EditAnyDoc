@@ -114,7 +114,14 @@ class Job:
 
 class RestorationService:
     def __init__(
-        self, store: DocumentStore, ocr: OcrService, *, gpu=None, visual=None, artifacts=None
+        self,
+        store: DocumentStore,
+        ocr: OcrService,
+        *,
+        gpu=None,
+        visual=None,
+        artifacts=None,
+        settings=None,
     ):
         ai = Path.home() / "AI"
         self.store = store
@@ -128,6 +135,8 @@ class RestorationService:
         self.models = Path(
             os.environ.get("LDS_SWINIR_MODELS", ai / "models/local-document-studio-swinir")
         )
+        if settings is not None:
+            self.python, self.models = settings.restoration_python, settings.swinir_models
         self.lock = Lock()
         self.jobs: OrderedDict[UUID, tuple[Job, TemporaryDirectory]] = OrderedDict()
         self.thread: Thread | None = None
