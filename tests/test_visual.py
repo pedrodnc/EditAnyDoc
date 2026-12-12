@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from studio.app import create_app
-from studio.comfy import ComfyClient, ComfyError, execution_error
+from studio.comfy import MODEL_FILES, ComfyClient, ComfyError, execution_error
+from studio.visual_models import LONGCAT, QWEN, weights_for
 
 MUTATION = {"X-Document-Studio": "1"}
 BASE = "/api/visual"
@@ -39,6 +40,7 @@ class FakeComfy(ComfyClient):
         self.result_ready = Event()
         self.oom = False
         self.cancelled = []
+        self.files = {kind: [file] for kind, file in MODEL_FILES.items()}
 
     def inventory(self):
         if not self.ready:
@@ -47,8 +49,12 @@ class FakeComfy(ComfyClient):
             "available": True,
             "ready": True,
             "version": "0.48.0",
-            "inventory": {"diffusion_models": ["modelo.safetensors"]},
+            "inventory": self.files,
         }
+
+    def install(self, model, profile="default"):
+        for kind, file in weights_for(model, profile).items():
+            self.files.setdefault(kind, []).append(file)
 
     def submit(self, job_id, workflow):
         self.id = job_id
@@ -146,6 +152,9 @@ def test_discovery_and_optional_document_service(visual):
         {"authorized": "inválido"},
         {"width": 777},
         {"model": "untrusted"},
+        {"model": QWEN, "workflow": "generate"},
+        {"profile": "lightning"},
+        {"reference_ids": [str(uuid4())]},
         {"workflow_json": {"1": {"class_type": "Remote"}}},
         {"source_id": "../../fixtures"},
         {"seed": -1},
@@ -280,3 +289,105 @@ def test_reconciles_pending_cancellation_after_restart(tmp_path):
     with TestClient(app, base_url="http://127.0.0.1") as restarted:
         poll(restarted, str(job), {"cancelled"})
         assert comfy.cancelled == [str(job)]
+
+
+def test_candidate_inventory_validates_the_selected_profile(visual):
+    client, comfy, _ = visual
+    source = upload(client, sample_image()).json()["id"]
+    options = {"model": QWEN, "workflow": "edit", "source_id": source}
+    assert post_job(client, **options).status_code == 503
+    comfy.install(QWEN)
+    stats = client.get(BASE + "/status").json()
+    _, qwen, longcat = stats["models"]
+    assert qwen["installed"] and qwen["ready"] and not longcat["installed"]
+    assert qwen["workflows"] == ["edit"] and qwen["references"] == 3
+    assert qwen["profiles"][0]["available"]
+    assert set(qwen["profiles"][1]["missing"]) == {"loras"}
+    assert post_job(client, **options, profile="lightning").status_code == 503
+
+
+def test_switch_models_after_cancel_and_verify_graph_and_history(visual):
+    client, comfy, _ = visual
+    comfy.install(QWEN, "lightning")
+    comfy.install(LONGCAT)
+    source, ref = [upload(client, sample_image()).json() for _ in range(2)]
+    options = {"workflow": "edit", "source_id": source["id"]}
+    qwen = options | {"model": QWEN, "profile": "lightning", "reference_ids": [ref["id"]]}
+    first = post_job(client, **qwen).json()["id"]
+    poll(client, first, {"running"})
+    assert comfy.graph["4"]["inputs"]["image2"] == ["15", 0]
+    assert comfy.graph["5"]["inputs"]["image2"] == ["15", 0]
+    assert comfy.graph["11"]["inputs"]["model"] == ["17", 0]
+    assert comfy.graph["11"]["inputs"]["steps"] == 4
+    assert post_job(client, **options, model=LONGCAT).status_code == 409
+    client.delete(BASE + "/jobs/" + first, headers=MUTATION)
+    assert poll(client, first, {"cancelled"})["references"] == [ref]
+    assert post_job(client, **options, model=LONGCAT, reference_ids=[ref["id"]]).status_code == 422
+    comfy.result_ready.set()
+    second = post_job(client, **options, model=LONGCAT).json()["id"]
+    finished = poll(client, second, {"completed"})
+    assert finished["settings"]["model"] == LONGCAT
+    assert comfy.graph["2"]["inputs"]["type"] == "longcat_image"
+    assert comfy.graph["11"]["inputs"]["steps"] == 8
+    assert "loras" not in finished["weights"]
+    assert comfy.graph["6"]["class_type"] == "ImageScale"
+    assert comfy.graph["6"]["inputs"]["width"] == 512
+    assert "vae" not in comfy.graph["4"]["inputs"]
+    assert comfy.graph["11"]["inputs"]["latent_image"] == ["15", 0]
+    assert comfy.graph["16"]["inputs"]["latent"] == ["15", 0]
+    assert client.get("/api/health").status_code == 200
+
+
+def test_multireference_result_keeps_each_original_hash(visual):
+    client, comfy, root = visual
+    refs = [upload(client, sample_image()).json() for _ in range(3)]
+    assert (
+        post_job(
+            client, workflow="edit", source_id=refs[0]["id"], reference_ids=[refs[0]["id"]]
+        ).status_code
+        == 422
+    )
+    comfy.result_ready.set()
+    key = post_job(
+        client,
+        workflow="edit",
+        source_id=refs[0]["id"],
+        reference_ids=[entry["id"] for entry in refs[1:]],
+    ).json()["id"]
+    record = poll(client, key, {"completed"})
+    assert record["references"] == refs[1:]
+    assert comfy.graph["8"]["inputs"]["positive"] == ["24", 0]
+    exported = client.post(BASE + "/jobs/" + key + "/export", headers=MUTATION)
+    with Image.open(io.BytesIO(exported.content)) as file:
+        info = json.loads(file.info["LocalDocumentStudio.Provenance"])
+    assert info["reference_sha256"] == [ref["sha256"] for ref in refs[1:]]
+    (root / "visual/images" / refs[-1]["id"].replace("-", "") / "original.image").write_bytes(
+        b"changed"
+    )
+    assert client.post(BASE + "/jobs/" + key + "/export", headers=MUTATION).status_code == 409
+
+
+def test_managed_job_requests_memory_release_even_on_oom(visual, monkeypatch):
+    client, comfy, _ = visual
+    from studio.visual import VisualService
+
+    original = VisualService.start
+    released = []
+    monkeypatch.setattr(comfy, "idle", lambda: True)
+    monkeypatch.setattr(comfy, "release_if_idle", lambda: released.append(comfy.id))
+
+    def run_managed(service, payload):
+        service.managed_client = True
+        monkeypatch.setattr(service.gpu, "require_headroom", lambda _: None)
+        return original(service, payload)
+
+    monkeypatch.setattr(VisualService, "start", run_managed)
+    comfy.oom = True
+    comfy.result_ready.set()
+    job = post_job(client).json()["id"]
+    assert poll(client, job, {"failed"})["code"] == "out_of_memory"
+    assert released == [job]
+    comfy.oom = False
+    retry = post_job(client).json()["id"]
+    assert poll(client, retry, {"completed"})["status"] == "completed"
+    assert released == [job, retry]

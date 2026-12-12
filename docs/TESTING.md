@@ -187,3 +187,7 @@ node tests/browser_phase4.cjs --offline
 ```
 
 La evidencia local está en `%USERPROFILE%\AI\work\lds-phase6-verification`. Los ajustes de verificación aíslan los documentos, registros, exportaciones y temporales de los datos de uso diario.
+
+## Comparación de modelos visuales (Fase 7)
+
+La [evaluación de la Fase 7](PHASE7.md) reúne las mediciones, los componentes exactos y el método de prueba. `tests/measure_visual_models.py` requiere una instancia ComfyUI gestionada por Studio con un perfil de verificación separado del uso habitual. La prueba usa directamente el motor durante la tanda para distinguir el estado frío del caliente. Chrome verifica por separado el ciclo habitual de la aplicación, que libera pesos tras cada trabajo.

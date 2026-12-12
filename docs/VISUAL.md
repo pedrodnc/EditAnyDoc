@@ -1,6 +1,8 @@
-# Estudio IA · Fase 4
+# Estudio IA
 
 El módulo genera imágenes desde instrucciones y transforma imágenes PNG o JPEG propias o autorizadas. Usa una instancia dedicada de ComfyUI en `127.0.0.1:8188`. El editor PDF, OCR y restauración conservadora de Fase 3 se ejecutan por separado y siguen disponibles cuando ComfyUI está detenido.
+
+La [Fase 7](PHASE7.md) amplía el registro a FLUX.2 Klein, Qwen-Image-Edit 2511 y LongCat-Image-Edit Turbo. La tabla de candidatos de esta página conserva el contexto de la selección inicial de Fase 4.
 
 ## Instalación en Windows
 
@@ -43,7 +45,7 @@ Los tamaños de archivos son cifras de almacenamiento y el gasto de memoria incl
 | `GET /api/visual/status` | Disponibilidad, versión, inventario de componentes, resoluciones y workflows compatibles. |
 | `POST /api/visual/images` | Importa PNG, JPEG, WebP o TIFF estático hasta 50 MiB, 24 MP y 8192 px por lado. Archiva los bytes originales con UUID y SHA-256. |
 | `GET /api/visual/images/{id}/preview` | PNG orientado de comparación sin EXIF ni transparencia. |
-| `POST /api/visual/jobs` | Valida permiso, modelo, workflow, texto, semilla y dimensiones. Encola una tarea para generar o editar. |
+| `POST /api/visual/jobs` | Valida permiso, modelo, perfil, workflow, texto, semilla, dimensiones y referencias. `source_id` identifica la imagen principal y `reference_ids` admite hasta dos UUID adicionales en perfiles multirreferencia. |
 | `GET /api/visual/jobs` y `GET /api/visual/jobs/{id}` | Historial paginado y estado persistentes bajo la raíz de Studio. |
 | `DELETE /api/visual/jobs/{id}` | Solicita cancelación por UUID y espera confirmación terminal. |
 | `GET /api/visual/jobs/{id}/result` | Previsualiza el PNG validado. |

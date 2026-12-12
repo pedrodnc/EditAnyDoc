@@ -212,7 +212,7 @@ dialog::backdrop { background: #0a1119c9; }
 .visual-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; min-width: 0; padding: 16px; }
 .visual-form, .visual-history, .visual-input { display: grid; gap: 13px; align-content: start; }
 .visual-form label:not(.check) { display: block; font-weight: 620; }
-.visual-form input:not([type=checkbox]), .visual-form select, .visual-form textarea {
+.visual-form input:not([type=checkbox]), .visual-form select, .visual-form textarea, .visual-result > label select {
   display: block; width: 100%; margin-top: 5px; padding: 8px; border: 1px solid #3a4b59;
   border-radius: 6px; background: #111a22; color: var(--text);
 }
@@ -223,6 +223,7 @@ dialog::backdrop { background: #0a1119c9; }
 .visual-task progress { width: 100%; accent-color: var(--accent); }
 .visual-task button { grid-column: 1 / -1; }
 .visual-result { min-height: 415px; }
+.visual-result > label { display: block; margin-top: 12px; }
 .visual-meta { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; color: var(--muted); font-size: 12px; padding-top: 10px; }
 .visual-instruction { max-height: 7em; overflow: auto; overflow-wrap: anywhere; padding-top: 8px; white-space: pre-wrap; }
 .visual-comparison { display: grid; gap: 10px; margin-top: 14px; }

@@ -4,11 +4,16 @@ import { imageAccept, imageMedia } from './ArtifactWorkspace'
 
 type Workflow = 'generate' | 'edit'
 type Source = { id: string; sha256: string }
+type Profile = { id: string; label: string; steps: number; cfg: number; available: boolean; missing: Record<string, string> }
+type Model = {
+  id: string; label: string; quantization: string; capabilities: string; workflows: Workflow[]
+  references: number; installed: boolean; ready: boolean; profiles: Profile[]
+}
 type Status = {
   available: boolean
   ready: boolean
   version: string | null
-  models: { id: string; label: string; workflows: Workflow[] }[]
+  models: Model[]
   dimensions: number[]
 }
 type Job = {
@@ -16,13 +21,18 @@ type Job = {
   status: 'queued' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled'
   progress: number
   source: Source | null
-  settings: { workflow: Workflow; prompt: string; width: number; height: number; seed: number }
+  references?: Source[]
+  settings: { model?: string; profile?: string; workflow: Workflow; prompt: string; width: number; height: number; seed: number }
+  parameters?: { steps: number; cfg: number }
   created_at: string
   total_ms?: number
   error?: string
 }
 const base = '/api/visual'
 const mutation = { 'X-Document-Studio': '1' }
+const defaultModel = 'flux2-klein-4b'
+const defaultLabel = 'FLUX.2 [klein] 4B · FP8'
+const defaultWorkflows: Workflow[] = ['generate', 'edit']
 const workflows = { generate: 'Generar imagen', edit: 'Editar imagen' }
 const states = {
   queued: 'En cola', running: 'Procesando', cancelling: 'Cancelando',
@@ -37,13 +47,16 @@ export function VisualStudio({ visible, linkedImage }: { visible: boolean; linke
   const [status, setStatus] = useState<Status>()
   const [jobs, setJobs] = useState<Job[]>([])
   const [selected, setSelected] = useState<string>()
-  const [model, setModel] = useState('flux2-klein-4b')
+  const [model, setModel] = useState(defaultModel)
+  const [profile, setProfile] = useState('default')
   const [workflow, setWorkflow] = useState<Workflow>('generate')
   const [prompt, setPrompt] = useState('')
   const [width, setWidth] = useState(1024)
   const [height, setHeight] = useState(1024)
   const [seed, setSeed] = useState('')
   const [source, setSource] = useState<Source>()
+  const [references, setReferences] = useState<Source[]>([])
+  const [comparison, setComparison] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [hasMore, setHasMore] = useState(false)
@@ -51,12 +64,19 @@ export function VisualStudio({ visible, linkedImage }: { visible: boolean; linke
   const [starting, setStarting] = useState(false)
   const active = jobs.find(isActive)
   const job = jobs.find((entry) => entry.id === selected)
-  const allowed = status?.models.find((entry) => entry.id === model)?.workflows ?? []
+  const otherResults = jobs.filter((entry) => entry.id !== selected && entry.status === 'completed')
+  const other = otherResults.find((entry) => entry.id === comparison)
+  const modelEntry = status?.models.find((entry) => entry.id === model)
+  const modelProfile = modelEntry?.profiles.find((entry) => entry.id === profile)
+  const allowed = modelEntry?.workflows ?? defaultWorkflows
+  const referenceLimit = modelEntry?.references ?? 3
+  const labelFor = (id = defaultModel) => status?.models.find((entry) => entry.id === id)?.label ?? (id === defaultModel ? defaultLabel : id)
 
   useEffect(() => {
     if (linkedImage) {
       setWorkflow('edit')
       setSource(linkedImage)
+      setReferences([])
     }
   }, [linkedImage])
 
@@ -106,13 +126,24 @@ export function VisualStudio({ visible, linkedImage }: { visible: boolean; linke
     finally { setBusy(false) }
   }
 
-  function importImage(file?: File) {
+  function chooseModel(id: string) {
+    const entry = status?.models.find((item) => item.id === id)
+    if (!entry) return
+    setModel(id)
+    setProfile(entry.profiles.find((item) => item.available)?.id ?? entry.profiles[0].id)
+    if (!entry.workflows.includes(workflow)) setWorkflow(entry.workflows[0])
+    setReferences((items) => items.slice(0, entry.references - 1))
+  }
+
+  function importImage(file?: File, additional = false) {
     if (!file) return
     void perform(async () => {
       const media = imageMedia(file)
-      setSource(await json<Source>(base + '/images', {
+      const imported = await json<Source>(base + '/images', {
         method: 'POST', headers: { ...mutation, 'Content-Type': media }, body: file,
-      }))
+      })
+      if (additional) setReferences((items) => [...items, imported].slice(0, referenceLimit - 1))
+      else setSource(imported)
     })
   }
 
@@ -134,8 +165,9 @@ export function VisualStudio({ visible, linkedImage }: { visible: boolean; linke
   async function start() {
     const created = await json<Job>(base + '/jobs', {
       method: 'POST', headers: { ...mutation, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, workflow, prompt, width, height,
-        seed: seed === '' ? null : Number(seed), source_id: workflow === 'edit' ? source?.id : null }),
+      body: JSON.stringify({ model, profile, workflow, prompt, width, height,
+        seed: seed === '' ? null : Number(seed), source_id: workflow === 'edit' ? source?.id : null,
+        reference_ids: workflow === 'edit' ? references.map((item) => item.id) : [] }),
     })
     setSelected(created.id)
     setJobs((items) => [created, ...items])
@@ -178,17 +210,35 @@ export function VisualStudio({ visible, linkedImage }: { visible: boolean; linke
             <button type="button" className="button" onClick={() => void cancelComfyStart()}>Cancelar arranque</button>
           </> : <button type="button" className="button" onClick={() => void startComfy()}>Iniciar ComfyUI</button>}
         </div>}
-        <label>Modelo<select value={model} onChange={(event) => setModel(event.target.value)}>
-          {status?.models.length ? status.models.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)
-            : <option value="flux2-klein-4b">FLUX.2 [klein] 4B · FP8</option>}
+        <label>Modelo<select value={model} disabled={busy} onChange={(event) => chooseModel(event.target.value)}>
+          {status?.models.length ? status.models.map((entry) => <option key={entry.id} value={entry.id}>
+            {entry.label}{entry.installed ? '' : ' · faltan pesos'}
+          </option>) : <option value={defaultModel}>{defaultLabel}</option>}
         </select></label>
+        {modelEntry && <p className="muted small">{modelEntry.capabilities} {modelEntry.quantization}.</p>}
         <label>Workflow<select value={workflow} onChange={(event) => { setWorkflow(event.target.value as Workflow) }}>
-          {(allowed.length ? allowed : ['generate', 'edit'] as const).map((id) => <option key={id} value={id}>{workflows[id]}</option>)}
+          {allowed.map((id) => <option key={id} value={id}>{workflows[id]}</option>)}
         </select></label>
+        {modelEntry && modelEntry.profiles.length > 1 && <label>Perfil<select value={profile} onChange={(event) => setProfile(event.target.value)}>
+          {modelEntry.profiles.map((item) => <option key={item.id} value={item.id}>
+            {item.label} · {item.steps} pasos · CFG {item.cfg}{item.available ? '' : ' · faltan pesos'}
+          </option>)}
+        </select></label>}
+        {modelProfile && !modelProfile.available && <p className="muted small">
+          Archivos pendientes: {Object.values(modelProfile.missing).join(', ')}
+        </p>}
         {workflow === 'edit' && <div className="visual-input">
           <label>Imagen de referencia<input type="file" accept={imageAccept} disabled={busy}
             onChange={(event) => { importImage(event.currentTarget.files?.[0]); event.currentTarget.value = '' }} /></label>
           {source && <img src={sourceUrl(source)} alt="Imagen importada" />}
+          {source && references.length < referenceLimit - 1 && <label>Añadir referencia<input type="file" accept={imageAccept} disabled={busy}
+            onChange={(event) => { importImage(event.currentTarget.files?.[0], true); event.currentTarget.value = '' }} /></label>}
+          {references.map((item, index) => <div key={item.id}>
+            <img src={sourceUrl(item)} alt={`Referencia ${index + 2}`} />
+            <button type="button" className="button" disabled={busy} onClick={() => setReferences((items) => items.filter((ref) => ref.id !== item.id))}>
+              Quitar referencia {index + 2}
+            </button>
+          </div>)}
         </div>}
         <label>Instrucción<textarea rows={5} value={prompt} maxLength={4000} required
           onChange={(event) => setPrompt(event.target.value)}
@@ -202,7 +252,7 @@ export function VisualStudio({ visible, linkedImage }: { visible: boolean; linke
         <label>Semilla <span className="muted small">opcional</span>
           <input type="number" min={0} max={4294967295} step={1} placeholder="Aleatoria" value={seed} onChange={(event) => setSeed(event.target.value)} />
         </label>
-        <button className="button primary" disabled={!status?.ready || !!active || busy || !prompt.trim() || (workflow === 'edit' && !source)}>
+        <button className="button primary" disabled={!modelEntry?.ready || !modelProfile?.available || !!active || busy || !prompt.trim() || (workflow === 'edit' && !source)}>
           {workflows[workflow]}
         </button>
         {active && <div className="visual-task">
@@ -220,14 +270,21 @@ export function VisualStudio({ visible, linkedImage }: { visible: boolean; linke
           {job?.status === 'completed' && <button className="button" disabled={busy} onClick={() => void perform(() => download(job))}>Exportar PNG</button>}
         </div>
         {job && <div className="visual-meta">
+          <span>{labelFor(job.settings.model)}{job.parameters && ` · ${job.parameters.steps} pasos · CFG ${job.parameters.cfg}`}</span>
           <span>{states[job.status]} · {job.settings.width} × {job.settings.height} · semilla {job.settings.seed}</span>
           {job.total_ms !== undefined && <span>{(job.total_ms / 1000).toLocaleString('es-ES')} s</span>}
         </div>}
         {job?.error && <p className="error" role="alert">{job.error}</p>}
         {job && <p className="visual-instruction">{job.settings.prompt}</p>}
-        {job?.status === 'completed' ? <div className={'visual-comparison' + (job.source ? ' has-original' : '')}>
-          {job.source && <figure><figcaption>Original</figcaption><img src={sourceUrl(job.source)} alt="Imagen original" /></figure>}
-          <figure><figcaption>{job.source ? 'Editada con IA' : 'Generada con IA'}</figcaption>
+        {job?.status === 'completed' && otherResults.length > 0 && <label>Comparar con<select value={other?.id ?? ''} onChange={(event) => setComparison(event.target.value)}>
+          <option value="">{job.source ? 'Imagen original' : 'Elegir del historial'}</option>
+          {otherResults.map((item) => <option key={item.id} value={item.id}>{labelFor(item.settings.model)} · {item.settings.prompt.slice(0, 60)}</option>)}
+        </select></label>}
+        {job?.status === 'completed' ? <div className={'visual-comparison' + (job.source || other ? ' has-original' : '')}>
+          {other ? <figure><figcaption>{labelFor(other.settings.model)}</figcaption>
+            <img src={jobUrl(other) + '/result'} alt="Resultado de comparación" />
+          </figure> : job.source && <figure><figcaption>Original</figcaption><img src={sourceUrl(job.source)} alt="Imagen original" /></figure>}
+          <figure><figcaption>{other ? labelFor(job.settings.model) : job.source ? 'Editada con IA' : 'Generada con IA'}</figcaption>
             <img src={jobUrl(job) + '/result'} alt="Resultado de Estudio IA" /></figure>
         </div> : !job && <p className="muted visual-empty">El resultado aparecerá aquí cuando termine el trabajo.</p>}
       </section>
@@ -235,8 +292,8 @@ export function VisualStudio({ visible, linkedImage }: { visible: boolean; linke
         <h2>Historial local</h2>
         {!jobs.length && <p className="muted">Aún no hay trabajos.</p>}
         {jobs.map((item) => <button key={item.id} className="visual-history-item" aria-pressed={item.id === selected}
-          onClick={() => setSelected(item.id)}>
-          <span>{item.settings.prompt}</span><small>{states[item.status]} · {new Date(item.created_at).toLocaleString('es-ES')}</small>
+          onClick={() => { setSelected(item.id); setComparison('') }}>
+          <span>{item.settings.prompt}</span><small>{labelFor(item.settings.model)} · {states[item.status]} · {new Date(item.created_at).toLocaleString('es-ES')}</small>
         </button>)}
         {hasMore && <button className="button" disabled={busy} onClick={() => void perform(more)}>Cargar más</button>}
       </section>

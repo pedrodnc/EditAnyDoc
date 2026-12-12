@@ -20,51 +20,52 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import connect
 
-from .comfy import MODEL_FILES, PORT, ComfyClient, ComfyError, execution_error
+from .comfy import PORT, ComfyClient, ComfyError, execution_error
 from .export_policy import png_export
 from .imaging import IMAGE_TYPES, open_image
 from .storage import MAX_PDF_BYTES
+from .visual_models import (
+    DIMENSIONS,
+    MODEL,
+    MODEL_DIRECTORIES,
+    MODELS,
+    make_graph,
+    reference_ids,
+    reference_name,
+    weights_for,
+)
 
-MODEL = "flux2-klein-4b"
-LABEL = "FLUX.2 [klein] 4B · FP8"
-DIMENSIONS = (512, 768, 1024, 1280, 1536)
 ACTIVE = {"queued", "running", "cancelling"}
-WORKFLOWS = Path(__file__).with_name("workflows")
 LOG = logging.getLogger(__name__)
 
 
 class VisualRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    model: Literal["flux2-klein-4b"] = MODEL
+    model: str = MODEL
     workflow: Literal["generate", "edit"]
+    profile: str = "default"
     prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
     width: Literal[512, 768, 1024, 1280, 1536] = 1024
     height: Literal[512, 768, 1024, 1280, 1536] = 1024
     seed: Annotated[int, Field(ge=0, le=2**32 - 1)] | None = None
     source_id: UUID | None = None
+    reference_ids: Annotated[list[UUID], Field(max_length=2)] = Field(default_factory=list)
     authorized: bool = False
 
     @model_validator(mode="after")
     def check_source(self):
+        model = MODELS.get(self.model)
+        if not model or self.workflow not in model.workflows or self.profile not in model.profiles:
+            raise ValueError("Modelo, perfil o workflow incompatible.")
         if (self.workflow == "edit") != (self.source_id is not None):
-            raise ValueError("La edición requiere una imagen y la generación solo una instrucción.")
+            raise ValueError("La edición requiere una imagen principal.")
+        if self.reference_ids and (
+            not self.source_id
+            or len(self.reference_ids) >= model.references
+            or len(set(self.reference_ids + [self.source_id])) != len(self.reference_ids) + 1
+        ):
+            raise ValueError("Las referencias deben ser distintas y respetar el límite del modelo.")
         return self
-
-
-def make_graph(record):
-    name = record["settings"]["workflow"]
-    raw = (WORKFLOWS / f"flux2-klein-{name}.json").read_bytes()
-    graph = json.loads(raw)
-    settings = record["settings"]
-    graph["4"]["inputs"]["text"] = settings["prompt"]
-    for node in ("6", "7"):
-        graph[node]["inputs"].update(width=settings["width"], height=settings["height"])
-    graph["10"]["inputs"]["noise_seed"] = settings["seed"]
-    prefix = "lds-" + UUID(record["id"]).hex
-    graph["13"]["inputs"]["filename_prefix"] = prefix
-    if name == "edit":
-        graph["14"]["inputs"]["image"] = prefix + ".png"
-    return graph, hashlib.sha256(raw).hexdigest()
 
 
 def png_bytes(image, metadata=None):
@@ -85,6 +86,7 @@ class VisualService:
             services=services,
         )
         self.managed_client = client is None
+        self.models_root = services.settings.comfy_models if services else None
         self.gpu = gpu
         self.artifacts = artifacts
         self.root = store.root / "visual"
@@ -130,17 +132,56 @@ class VisualService:
             available = self.client.inventory()
         except ComfyError:
             available = {"available": False, "version": None, "ready": False, "inventory": {}}
-        return available | {
-            "models": [
-                {
-                    "id": MODEL,
-                    "label": LABEL,
-                    "ready": available["ready"],
-                    "files": MODEL_FILES,
-                    "workflows": ["generate", "edit"],
+        inventory = available["inventory"]
+        if not available["available"] and self.models_root:
+            inventory = {
+                kind: [
+                    path.name
+                    for path in (self.models_root / kind).glob("*.safetensors")
+                    if path.is_file()
+                ]
+                for kind in MODEL_DIRECTORIES
+            }
+        models = []
+        for key, model in MODELS.items():
+            profiles = []
+            for name, profile in model.profiles.items():
+                files = weights_for(key, name)
+                missing = {
+                    kind: file
+                    for kind, file in files.items()
+                    if file not in inventory.get(kind, [])
                 }
-            ],
+                profiles.append(
+                    {
+                        "id": name,
+                        "label": profile.label,
+                        "steps": profile.steps,
+                        "cfg": profile.cfg,
+                        "available": not missing,
+                        "missing": missing,
+                    }
+                )
+            installed = any(profile["available"] for profile in profiles)
+            models.append(
+                {
+                    "id": key,
+                    "label": model.label,
+                    "quantization": model.quantization,
+                    "capabilities": model.capabilities,
+                    "workflows": model.workflows,
+                    "references": model.references,
+                    "files": model.files,
+                    "profiles": profiles,
+                    "installed": installed,
+                    "ready": installed and available["available"],
+                }
+            )
+        return available | {
+            "models": models,
             "dimensions": DIMENSIONS,
+            "inventory": inventory,
+            "ready": any(model["ready"] for model in models),
         }
 
     def source(self, key):
@@ -198,13 +239,23 @@ class VisualService:
                 self._launch(active[0], recovering=True)
 
     def start(self, payload):
-        source = self.source(payload.source_id)[1] if payload.source_id else None
+        settings = payload.model_dump(mode="json", exclude={"authorized"})
+        sources = [self.source(key)[1] for key in reference_ids(settings)]
         with self.guard:
             if self.active:
                 raise HTTPException(409, "Ya hay un trabajo de Estudio IA activo.")
             available = self.availability()
-            if not available["ready"]:
-                raise HTTPException(503, "Inicia ComfyUI e instala los pesos del modelo.")
+            if not available["available"]:
+                raise HTTPException(503, "Inicia ComfyUI desde Estudio IA.")
+            model = next(model for model in available["models"] if model["id"] == payload.model)
+            profile = next(
+                profile for profile in model["profiles"] if profile["id"] == payload.profile
+            )
+            if not profile["available"]:
+                raise HTTPException(
+                    503,
+                    "Faltan pesos del perfil elegido: " + ", ".join(profile["missing"].values()),
+                )
             if self.managed_client:
                 if not self.client.idle():
                     raise HTTPException(
@@ -212,15 +263,22 @@ class VisualService:
                     )
                 self.gpu.require_headroom("comfyui")
             key = uuid4()
-            settings = payload.model_dump(mode="json", exclude={"authorized"})
             if settings["seed"] is None:
                 settings["seed"] = secrets.randbits(32)
             record = {
                 "id": str(key),
                 "status": "queued",
                 "progress": 0,
-                "source": source,
+                "source": sources[0] if sources else None,
+                "references": sources[1:],
                 "settings": settings,
+                "weights": weights_for(payload.model, payload.profile),
+                "parameters": {
+                    "steps": profile["steps"],
+                    "cfg": profile["cfg"],
+                    "batch_size": 1,
+                    "sampler": "euler",
+                },
                 "created_at": datetime.now(UTC).isoformat(),
                 "comfyui_version": available["version"],
             }
@@ -347,8 +405,8 @@ class VisualService:
                 normalized = png_bytes(image.convert("RGB"))
         except (OSError, Image.DecompressionBombError) as exc:
             raise ComfyError("ComfyUI devolvió un PNG inválido.") from exc
-        if record["source"]:
-            self.source(record["source"]["id"])
+        for source in reference_ids(settings):
+            self.source(source)
         output = self.store._checked(self.folder("jobs", record["id"]) / "result.png")
         output.write_bytes(normalized)
         record["result_sha256"] = hashlib.sha256(normalized).hexdigest()
@@ -357,7 +415,10 @@ class VisualService:
         record = record.copy()
         key = record["id"]
         prefix = "lds-" + UUID(key).hex
-        reference = self.runtime / "input" / (prefix + ".png")
+        references = reference_ids(record["settings"])
+        inputs = [
+            self.runtime / "input" / reference_name(prefix, i) for i in range(len(references))
+        ]
         started = monotonic()
         final = "failed"
         submitted = recovering
@@ -365,8 +426,8 @@ class VisualService:
             graph, record["workflow_sha256"] = make_graph(record)
             with self._socket(key) as socket:
                 if not recovering and not cancel.is_set():
-                    if record["source"]:
-                        original, _ = self.source(record["source"]["id"])
+                    for reference, key_source in zip(inputs, references, strict=True):
+                        original, _ = self.source(key_source)
                         image = open_image(original)
                         image.thumbnail(
                             (record["settings"]["width"], record["settings"]["height"]),
@@ -382,7 +443,11 @@ class VisualService:
                             if exc.code != "unavailable":
                                 raise
                             submitted = True  # A timeout may occur after the server enqueues.
-                history, cancelled = self._wait(record, cancel, socket, started)
+                history, cancelled = (
+                    self._wait(record, cancel, socket, started)
+                    if submitted
+                    else (None, cancel.is_set())
+                )
             if cancelled:
                 final = "cancelled"
             elif history is None:
@@ -402,7 +467,8 @@ class VisualService:
                 except ComfyError:
                     LOG.warning("ComfyUI de Studio no confirmó la solicitud de liberar memoria.")
             try:
-                reference.unlink(missing_ok=True)
+                for reference in inputs:
+                    reference.unlink(missing_ok=True)
                 for temp in (self.runtime / "output").glob(prefix + "_*.png"):
                     temp.unlink(missing_ok=True)
             except OSError:
@@ -436,28 +502,34 @@ class VisualService:
     def export(self, key):
         record, result = self.result(key)
         source = record["source"]
-        if source:
-            self.source(source["id"])
+        references = record.get("references", [])
+        sources = ([source] if source else []) + references
+        for item in sources:
+            self.source(item["id"])
         params = dict(record["settings"])
         prompt = params.pop("prompt")
         params.pop("source_id")
+        params.pop("reference_ids", None)
+        params.update(record.get("parameters", {}))
         provenance = {
             "schema": "local-document-studio/visual-1",
             "classification": "derivado-ia" if source else "generado-ia",
             "job_id": record["id"],
             "created_at": record["created_at"],
             "comfyui_version": record["comfyui_version"],
-            "weights": MODEL_FILES,
+            "weights": record.get("weights") or weights_for(params.get("model", MODEL)),
             "workflow_sha256": record["workflow_sha256"],
             "settings": params,
             "source_sha256": source["sha256"] if source else None,
             "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
             "result_sha256": record["result_sha256"],
         }
+        if references:
+            provenance["reference_sha256"] = [item["sha256"] for item in references]
         with Image.open(io.BytesIO(result)) as image:
             data = png_export(image, provenance)
-        if source:
-            self.source(source["id"])
+        for item in sources:
+            self.source(item["id"])
         return data
 
 
@@ -522,7 +594,9 @@ def routes(service, mutation):
         data = service.export(key)
         if service.artifacts:
             record = service.record(key)
-            sources = [record["source"]["sha256"]] if record["source"] else []
+            sources = [item["sha256"] for item in record.get("references", [])]
+            if record["source"]:
+                sources.insert(0, record["source"]["sha256"])
             service.artifacts.publish(
                 data, "png", "image/png", sources, "visual", {"job": str(key)}
             )

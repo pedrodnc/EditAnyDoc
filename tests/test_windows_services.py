@@ -179,7 +179,7 @@ def test_dependency_failures_leave_no_service(local, tmp_path, monkeypatch):
 
 def test_pressure_and_external_gpu_are_read_only(monkeypatch, local):
     from studio import resources
-    from studio.comfy import MODEL_FILES
+    from studio.visual_models import QWEN, weights_for
 
     def inventory(query):
         if query.startswith("--query-gpu"):
@@ -196,7 +196,8 @@ def test_pressure_and_external_gpu_are_read_only(monkeypatch, local):
     packages = local.settings.comfy_python.parent / "Lib/site-packages"
     for name in ("torch", "aiohttp", "yaml"):
         (packages / name).mkdir(parents=True)
-    for kind, file in MODEL_FILES.items():
+    # A complete Qwen profile should allow startup without FLUX or the optional LoRA.
+    for kind, file in weights_for(QWEN).items():
         (model_root / kind).mkdir(parents=True)
         (model_root / kind / file).touch()
     local = Services(local.settings.model_copy(update={"comfy_models": model_root}))

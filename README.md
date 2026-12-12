@@ -60,7 +60,7 @@ Instala el entorno opcional con `.\scripts\install-restoration.ps1` y conserva e
 
 ## Estudio IA
 
-Para generar diseños o editar imágenes propias y plantillas gráficas autorizadas, usa **Iniciar ComfyUI** en el launcher o en **Estudio IA**. En un equipo nuevo, `.\scripts\install-comfyui.ps1` prepara el entorno opcional y sus pesos. Después de arrancar, elige un workflow, escribe una instrucción y configura las dimensiones y la semilla. Puedes volver a un resultado en el historial, compararlo con la imagen importada y exportar un PNG con metadatos de procedencia. Detén el motor desde el launcher. También puedes usar `.\scripts\start-comfyui.ps1` y `.\scripts\stop-comfyui.ps1` desde la terminal.
+Para generar diseños o editar imágenes propias y plantillas gráficas autorizadas, usa **Iniciar ComfyUI** en el launcher o en **Estudio IA**. En un equipo nuevo, `.\scripts\install-comfyui.ps1` prepara el motor y FLUX. El instalador de modelos visuales añade Qwen-Image-Edit 2511 o LongCat-Image-Edit Turbo al almacén de Studio. Después de arrancar, selecciona el modelo, su perfil y el workflow. Configura la instrucción, las imágenes de referencia, las dimensiones y la semilla. El historial permite comparar el resultado con el original o con otra inferencia y exportar un PNG con procedencia. Puedes detener el motor desde el launcher o con `.\scripts\stop-comfyui.ps1`. [Compatibilidad, instalación y mediciones](docs/PHASE7.md)
 
 [Instalación, arquitectura, modelo y límites de Estudio IA](docs/VISUAL.md) · [Mediciones históricas](docs/TESTING.md#estudio-ia-fase-4)
 

@@ -242,7 +242,7 @@ class Services:
         ):
             raise ServiceError("Faltan Node.js o Vite. Revisa las dependencias de desarrollo.")
         if name == "comfyui":
-            from .comfy import MODEL_FILES
+            from .visual_models import MODELS
 
             if (
                 not self.settings.comfy_python.is_file()
@@ -252,11 +252,14 @@ class Services:
             packages = self.settings.comfy_python.parent / "Lib/site-packages"
             if not all((packages / name).is_dir() for name in ("torch", "aiohttp", "yaml")):
                 raise ServiceError("Faltan dependencias en el entorno de ComfyUI Portable.")
-            if any(
-                not (self.settings.comfy_models / kind / file).is_file()
-                for kind, file in MODEL_FILES.items()
+            if not any(
+                all(
+                    (self.settings.comfy_models / kind / file).is_file()
+                    for kind, file in model.files.items()
+                )
+                for model in MODELS.values()
             ):
-                raise ServiceError("Faltan pesos locales de FLUX.2 [klein].")
+                raise ServiceError("Faltan pesos de un modelo visual compatible.")
 
     def start(self, name, mode="production"):
         started = monotonic()

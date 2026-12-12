@@ -19,3 +19,5 @@
 
 
 - **Fase 6.** Windows Forms y PowerShell 5.1 proporcionan un panel pequeño y disponible en el equipo. La lógica de procesos vive en Python para compartirla con FastAPI, los scripts del repositorio y las pruebas. FastAPI sirve la compilación local con sus recursos PDF.js y Vite conserva su modo de desarrollo. ComfyUI arranca por solicitud y usa la instalación Portable existente. [Opciones, configuración y ciclo de vida](PHASE6.md)
+
+- **Fase 7.** El registro visual incorpora perfiles de edición nativos y conserva FLUX como generador. Qwen 2511 usa FP8 mixto con dos perfiles que comparten el transformer. LongCat Turbo mantiene BF16 en el transformer y reutiliza el encoder FP8 de Qwen. Los pesos se verifican durante la instalación y la disponibilidad se comprueba por perfil. Las métricas se obtienen con ComfyUI dedicado, por separado del recorrido en Chrome. [Motivación, fuentes y resultados](PHASE7.md)

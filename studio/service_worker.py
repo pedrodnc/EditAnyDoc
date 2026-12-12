@@ -68,7 +68,7 @@ def comfy_command(settings):
     base = settings.comfy_models.as_posix().replace("'", "''")
     config.write_text(
         f"studio:\n  base_path: '{base}'\n  diffusion_models: diffusion_models\n"
-        "  text_encoders: text_encoders\n  vae: vae\n",
+        "  text_encoders: text_encoders\n  vae: vae\n  loras: loras\n",
         encoding="utf-8",
     )
     return [

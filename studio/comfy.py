@@ -7,15 +7,12 @@ from re import fullmatch
 from urllib.parse import urlencode
 
 from .resources import managed_listener
+from .visual_models import FLUX_WEIGHTS, MODEL_DIRECTORIES, MODELS
 
 HOST = "127.0.0.1"
 PORT = 8188
 MAX_RESULT = 30 * 1024**2
-MODEL_FILES = {
-    "diffusion_models": "flux-2-klein-4b-fp8.safetensors",
-    "text_encoders": "qwen_3_4b_fp4_flux2.safetensors",
-    "vae": "flux2-vae.safetensors",
-}
+MODEL_FILES = FLUX_WEIGHTS
 
 
 class ComfyError(Exception):
@@ -96,12 +93,15 @@ class ComfyClient:
 
     def inventory(self):
         stats = self.request("/system_stats")
-        models = {kind: self.request(f"/models/{kind}") for kind in MODEL_FILES}
+        models = {kind: self.request(f"/models/{kind}") for kind in MODEL_DIRECTORIES}
         return {
             "available": True,
             "version": stats.get("system", {}).get("comfyui_version"),
             "inventory": models,
-            "ready": all(name in models[kind] for kind, name in MODEL_FILES.items()),
+            "ready": any(
+                all(name in models[kind] for kind, name in model.files.items())
+                for model in MODELS.values()
+            ),
         }
 
     def submit(self, job_id, workflow):
