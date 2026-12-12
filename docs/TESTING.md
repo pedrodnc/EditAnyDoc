@@ -112,6 +112,8 @@ RTX 5060 Ti de 16 GB, driver 621.47, CUDA del wheel 13.0 y capacidad 12.0. Comfy
 | Cancelación de un trabajo de 1536 × 1536 | 0,31 | 0,69 | 14.765 | 5.102,8 |
 | Nueva generación a 512 × 512 tras cancelar | 4,31 | 4,81 | 15.604 | 5.379,9 |
 
+El máximo de ambos lotes fue de **15.883 MiB de VRAM global** y **6.632,1 MiB de RAM del proceso**. En el lote final, los picos fueron de 15.857 MiB y 6.455,7 MiB.
+
 El primer paso de muestreo llegó a los **25,45 s** en frío, incluyendo validación, carga y codificación de texto y primera iteración. El registro del sampler muestra unos 3 s para su propia inicialización y primer paso en esa ejecución. La prueba confirmó la cancelación en **0,44 s desde la solicitud**. La descarga de modelos vía `/free` dejó la GPU en 13.333 MiB frente a 15.121 MiB y el proceso en 2.671,3 MiB frente a 5.379,9 MiB. Para liberar el contexto completo, usa el script de parada. El lote final completó nueve trabajos y canceló uno, sin errores de memoria. Las pruebas automatizadas simulan un OOM y comprueban que se puede enviar otro trabajo. En el primer lote falló una edición al no encontrarse su entrada temporal. Se serializaron las lecturas y escrituras concurrentes del historial en Windows y el lote final repitió esa edición con éxito.
 
 Inspección de imágenes:
