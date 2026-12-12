@@ -102,8 +102,6 @@ export function getOcr(id: string, page: number, language: OcrResult['language']
 export type CopyOptions = {
   annotations: Annotation[]
   blocks: Block[]
-  authorized: boolean
-  template_authorized: boolean
 }
 
 function copyRequest(options: CopyOptions): RequestInit {

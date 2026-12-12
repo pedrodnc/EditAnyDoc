@@ -1,6 +1,6 @@
 # Restauración visual local
 
-El panel **Restauración visual** procesa la página seleccionada del PDF importado o un PNG/JPEG independiente. Ajusta el motor, los filtros o la intensidad, la escala y el idioma del OCR. Puedes cancelar desde el panel, comparar el original y el resultado al tamaño de la ventana o a escala de píxel, y consultar los cambios de transcripción. La descarga es un PNG de una sola página o imagen, con un pie visible «COPIA RESTAURADA - DERIVADA» fuera del área restaurada.
+El panel **Restauración visual** procesa la página seleccionada del PDF importado o una imagen estática PNG, JPEG, WebP o TIFF independiente. Ajusta el motor, los filtros o la intensidad, la escala y el idioma del OCR. Puedes cancelar desde el panel, comparar el original y el resultado al tamaño de la ventana o a escala de píxel, y consultar los cambios de transcripción. La descarga es un PNG de una sola página o imagen, con las dimensiones y los píxeles de la restauración revisada.
 
 ## Instalación reproducible
 
@@ -35,8 +35,8 @@ El checkpoint **006_colorCAR_DFWB_s126w7_SwinIR-M_jpeg30.pth**, del release ofic
 
 - Los originales se almacenan byte a byte bajo UUID, con SHA-256 verificado antes y después del trabajo y antes y después de generar una descarga. Las imágenes para trabajar se orientan con EXIF y se convierten a RGB. Las transparencias se componen sobre blanco. La API y las tareas se ejecutan en loopback.
 - Se permite una tarea activa. El worker ejecuta los motores solo sobre PNG locales. La GPU procesa bloques con margen, conserva el ensamblado en RAM y se fija un presupuesto de asignación de PyTorch del 35 % de la VRAM visible. Ante un OOM de activación reintenta con bloques de 378, 189 y 98 px. Un fallo de inicialización o un OOM persistente devuelve un error. El proceso se termina al cancelar o agotar el tiempo. Los estados y las últimas seis previsualizaciones pertenecen a la sesión del servidor.
-- Las entradas PNG/JPEG se limitan a 50 MiB, 24 MP y 8192 px por lado. El raster de PDF se acota a 4096 px por lado (2400 px si se elige 2×). La salida de trabajo se limita a 24 MP. La ampliación opcional 2× usa interpolación bicúbica. No se evaluó un modelo neuronal de superresolución.
+- Las imágenes estáticas se limitan a 50 MiB, 24 MP y 8192 px por lado. El raster de PDF se acota a 4096 px por lado (2400 px si se elige 2×). La salida de trabajo se limita a 24 MP. La ampliación opcional 2× usa interpolación bicúbica. No se evaluó un modelo neuronal de superresolución.
 - El OCR compara ambos rasterizados, con un máximo de 1600 × 2200 px, conservando tildes, mayúsculas y puntuación. Bloquea la exportación si difiere, no detecta texto en ambas muestras o no puede verificarlas. La coincidencia permite pasar a revisión visual y confirmación de permiso. El OCR puede omitir los mismos detalles en ambas imágenes, y la revisión sigue siendo necesaria para símbolos, gráficos, tipografía y estructura. Los resultados sin texto detectable quedan limitados a la comparación.
-- La exportación añade la marca fuera del contenido, con procedencia PNG que registra hash del original, página, parámetros, modelo y versiones del motor/OCR. La copia rasterizada no conserva la capa de texto, metadatos ni firmas del PDF. No se sobrescribe el original ni se reconstruye un PDF completo.
+- La procedencia PNG registra hashes del original y del resultado verificado, página, parámetros, modelo y versiones del motor/OCR. La copia rasterizada no conserva la capa de texto, metadatos ni firmas del PDF. No se sobrescribe el original ni se reconstruye un PDF completo.
 
 Consulta el [benchmark reproducible y los resultados](TESTING.md#restauración-visual-fase-3).

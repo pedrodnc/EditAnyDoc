@@ -12,7 +12,7 @@ El navegador usa React y PDF.js. Vite sirve los recursos locales del visor y ree
 | `GET /api/documents/{id}/pages/{n}/ocr?language=es` | Lee el resultado OCR persistido o devuelve `null`. |
 | `POST /api/documents/{id}/pages/{n}/ocr?language=en` | Reconoce la página en CPU o devuelve el resultado en caché. Ambas rutas admiten `export_id` para reconocer una copia. |
 | `POST /api/documents/{id}/pages/{n}/working-preview` | Valida las operaciones y devuelve el PNG de la copia de trabajo, sin publicarla. |
-| `POST /api/documents/{id}/exports` | Valida permisos, SHA-256, maquetación, texto, procedencia y regiones. Publica el PDF con un UUID nuevo. |
+| `POST /api/documents/{id}/exports` | Valida SHA-256, maquetación, texto, procedencia y regiones. Publica el PDF con un UUID nuevo. |
 | `GET /api/documents/{id}/exports/{export_id}` | Descarga esa copia con un nombre identificable. |
 
 Los identificadores aleatorios controlan las rutas. Cada importación contiene `original.pdf`, `document.json` y su carpeta `exports`. La importación se publica mediante un traslado dentro de la misma raíz. Cada copia se publica desde un archivo temporal tras finalizar correctamente. Los hosts admitidos son `localhost` y `127.0.0.1`. Las escrituras requieren una cabecera propia y la API carece de CORS abierto. Inicia los procesos mediante los comandos loopback del README.
@@ -21,13 +21,13 @@ Los identificadores aleatorios controlan las rutas. Cada importación contiene `
 
 FastAPI invoca el intérprete Python OCR por separado. El intercambio usa PNG por entrada estándar y JSON por salida estándar. El proceso carga únicamente rutas de pesos locales, utiliza cuatro hilos CPU y tiene un tiempo máximo de 75 s. Solo una inferencia puede iniciarse a la vez. La caché JSON se escribe mediante reemplazo atómico y su clave incluye versión del motor, artefacto, hash, página e idioma. Cada línea detectada lleva polígono, rectángulo normalizado y confianza. Cuando hay texto PDF bajo la región, se compara con el OCR conservando acentos, signos y mayúsculas.
 
-Las regiones de edición se definen en la página visible. PyMuPDF elimina el texto anterior dentro del área autorizada y recompone el nuevo con las métricas de fuente. La previsualización y la exportación usan el mismo código. Se reabre el PDF generado, se comprueba el texto extraído de cada bloque y se comparan los píxeles de todas las páginas fuera de bloques, anotaciones y marca de procedencia. La marca y el asunto del PDF se verifican por separado. Un fallo impide la publicación de la copia.
+Las regiones de edición se definen en la página visible. PyMuPDF elimina el texto anterior dentro del área autorizada y recompone el nuevo con las métricas de fuente. La previsualización y la exportación usan el mismo código. Se reabre el PDF generado, se comprueba el texto extraído de cada bloque y se comparan los píxeles de todas las páginas fuera de los bloques y las anotaciones solicitados. La procedencia se guarda en los metadatos PDF. Un fallo impide la publicación de la copia.
 
 ## Puntos de integración
 
 | Trabajo futuro | Contrato reutilizable |
 |---|---|
-| DOCX | El manejo de bytes, UUID y artefactos es ajeno al formato. Cuando se incorpore DOCX, su adaptador tendrá operaciones propias de formato. El visor PDF podrá consumir una representación PDF generada localmente. |
+| DOCX | El adaptador de Fase 5 comparte el almacenamiento por UUID y SHA-256. Su vista estructural y sus operaciones sobre fragmentos tienen un contrato específico. [Arquitectura de Fase 5](PHASE5.md) |
 
 La geometría de texto e imágenes de PyMuPDF se expresa en puntos de página sin rotar. Las anotaciones del cliente usan `[x0, y0, x1, y1]` en escala 0–1 sobre la **página visible**. El exportador transforma esas regiones a coordenadas PDF.
 
@@ -38,12 +38,12 @@ La geometría de texto e imágenes de PyMuPDF se expresa en puntos de página si
 | Ruta HTTP | Función |
 |---|---|
 | `GET /api/restoration/engines` | Enumera motores y disponibilidad de archivos locales. |
-| `POST /api/restoration/images` | Conserva los bytes originales de un PNG/JPEG, con UUID y hash. |
+| `POST /api/restoration/images` | Conserva los bytes originales de un PNG, JPEG, WebP o TIFF estático, con UUID y hash. |
 | `POST /api/restoration/jobs` | Inicia una tarea para imagen o página y devuelve el UUID del trabajo. |
 | `GET /api/restoration/jobs/{id}` | Devuelve progreso, estado, métricas y diferencias OCR. |
 | `DELETE /api/restoration/jobs/{id}` | Solicita cancelación y termina la inferencia activa. |
 | `GET /api/restoration/jobs/{id}/preview/{source\|result}` | Lee el raster de comparación. |
-| `POST /api/restoration/jobs/{id}/export` | Descarga el PNG marcado si pasa las verificaciones y se confirma revisión y autorización. |
+| `POST /api/restoration/jobs/{id}/export` | Descarga el PNG con sus dimensiones originales de salida si pasa las verificaciones y se confirma la revisión visual. |
 
 Los checkpoints están fuera del repositorio y se comprueban antes de cargar. El contrato de raster y resultado deja el worker sustituible por otro adaptador local en una fase futura. [Detalle de restauración](RESTORATION.md)
 

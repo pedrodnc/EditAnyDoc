@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 
 from studio import app as app_module
 from studio.app import create_app
-from studio.pdf import STAMP
 
 from .synthetic import BODY, TITLE, sample_pdf
 
@@ -92,17 +91,16 @@ def test_export_preserves_original_and_unedited_region(client, tmp_path, kind):
     assert response.status_code == 201
     result = client.get(response.json()["download"])
     assert result.status_code == 200
-    assert "copia-modificada" in result.headers["content-disposition"]
+    assert "exportacion" in result.headers["content-disposition"]
     assert result.content != so
     assert (root / "original.pdf").read_bytes() == so
     assert client.get(f"{url}/original").content == so
     assert len(list((root / "exports").glob("*.pdf"))) == 1
     with pymupdf.open(stream=so) as before, pymupdf.open(stream=result.content) as after:
         assert after.page_count == before.page_count
-        assert after.metadata["subject"] == STAMP
+        assert hashlib.sha256(so).hexdigest() in after.metadata["keywords"]
         for original, copy in zip(before, after, strict=True):
-            assert STAMP in copy.get_text()
-            assert copy.get_text().replace(STAMP, "").strip() == original.get_text().strip()
+            assert copy.get_text() == original.get_text()
             area = pymupdf.Rect(
                 copy.rect.width * 0.55,
                 copy.rect.height * 0.5,
@@ -122,12 +120,30 @@ def test_export_preserves_original_and_unedited_region(client, tmp_path, kind):
         assert list(actual) == pytest.approx(expected, abs=1.5)
 
 
-def test_exports_are_independent_and_authorization_is_required(client):
+def test_clean_scan_export_keeps_all_pixels_and_ignores_issuer_signals(client):
+    with pymupdf.open(stream=sample_pdf("scanned", "rotated")) as synthetic:
+        synthetic.set_metadata({"author": "Emisor ficticio", "subject": "Original de prueba"})
+        data = synthetic.tobytes()
+    record = upload(client, data).json()
+    url = f"/api/documents/{record['id']}"
+    response = client.post(url + "/exports", headers=LOCAL, json={})
+    assert response.status_code == 201, response.text
+    result = client.get(response.json()["download"]).content
+    assert client.get(url + "/original").content == data
+    assert record["sha256"] == hashlib.sha256(data).hexdigest()
+    with pymupdf.open(stream=data) as source, pymupdf.open(stream=result) as copy:
+        assert copy.metadata["author"] == source.metadata["author"]
+        assert copy.metadata["subject"] == source.metadata["subject"]
+        assert record["sha256"] in copy.metadata["keywords"]
+        for before, after in zip(source, copy, strict=True):
+            assert after.get_text() == before.get_text()
+            assert after.get_pixmap().samples == before.get_pixmap().samples
+
+
+def test_exports_are_independent_and_local_header_is_required(client):
     doc_id = upload(client, sample_pdf("native")).json()["id"]
     url = f"/api/documents/{doc_id}/exports"
     request = {"authorized": False, "annotations": [ANNOT]}
-    assert client.post(url, json=request, headers=LOCAL).status_code == 403
-    request["authorized"] = True
     assert client.post(url, json=request).status_code == 403
     first = client.post(url, json=request, headers=LOCAL).json()["download"]
     request["annotations"] = [ANNOT | {"style": "highlight", "note": "Otra versión"}]

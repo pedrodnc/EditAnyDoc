@@ -1,3 +1,6 @@
+import { ArtifactWorkspace } from './ArtifactWorkspace'
+import type { ImageSource, PageChoice } from './ArtifactWorkspace'
+import { ResourceStatus } from './ResourceStatus'
 import { VisualStudio } from './VisualStudio'
 import { RestorationPanel } from './RestorationPanel'
 import { useEffect, useRef, useState } from 'react'
@@ -63,7 +66,10 @@ function Inspector({ info, document, page, onBlock }: { info?: PageInfo; documen
 }
 
 export default function App() {
-  const [module, setModule] = useState<'documents' | 'visual'>('documents')
+  const [module, setModule] = useState<'documents' | 'visual' | 'artifacts'>('documents')
+  const [pages, setPages] = useState<PageChoice[]>([])
+  const [visualImage, setVisualImage] = useState<ImageSource>()
+  const [restorationImage, setRestorationImage] = useState<ImageSource>()
   const [document, setDocument] = useState<DocumentInfo>()
   const [draft, setDraft] = useState<Draft>()
   const [draftList, setDraftList] = useState<{id: string; name: string}[]>([])
@@ -72,8 +78,6 @@ export default function App() {
   const [fitWidth, setFitWidth] = useState(620)
   const [selecting, setSelecting] = useState(false)
   const [regions, setRegions] = useState<Rect[]>([])
-  const [templateAuthorized, setTemplateAuthorized] = useState(false)
-  const [authorized, setAuthorized] = useState(false)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
@@ -95,9 +99,9 @@ export default function App() {
   const blocks = draft?.current.blocks ?? []
   const style = draft?.style ?? 'outline'
   const note = draft?.note ?? ''
-  const options = { annotations, blocks, authorized, template_authorized: templateAuthorized }
+  const options = { annotations, blocks }
   const hasChanges = annotations.length + blocks.length > 0
-  const copyReady = hasChanges && authorized && (!blocks.length || templateAuthorized)
+  const copyReady = hasChanges
 
   function update(patch: Partial<Draft>) {
     setDraft((current) => current && { ...current, ...patch })
@@ -150,8 +154,6 @@ export default function App() {
       setDraft(restored)
       setDocument(value)
       setSelecting(false)
-      setAuthorized(false)
-      setTemplateAuthorized(false)
       setRegions([])
       setStatus('Borrador recuperado.')
     } catch (failure) { setError(errorMessage(failure)) }
@@ -215,8 +217,6 @@ export default function App() {
       setDocument(imported)
       setDraft(newDraft(imported))
       setSelecting(false)
-      setAuthorized(false)
-      setTemplateAuthorized(false)
       setRegions([])
       setStatus('PDF importado. El original se ha guardado intacto.')
     } catch (err) {
@@ -232,7 +232,7 @@ export default function App() {
   }
 
   function saveBlock() {
-    if (!draft || !selection || !templateAuthorized) return
+    if (!draft || !selection) return
     const block = { page, rect: selection, ...draft.typography }
     const editing = draft.editing
     change(editing === undefined ? 'Añadir bloque' : 'Editar bloque', (ops) => ({
@@ -246,7 +246,7 @@ export default function App() {
   }
 
   async function download() {
-    if (!id || !copyReady || busy) return
+    if (!id || busy) return
     setError('')
     setBusy('Generando copia…')
     try {
@@ -257,7 +257,7 @@ export default function App() {
       link.href = url
       link.download = ''
       link.click()
-      setStatus('Copia modificada generada.')
+      setStatus('Exportación completada.')
     } catch (err) { setError(errorMessage(err)) }
     finally { setBusy('') }
   }
@@ -267,9 +267,10 @@ export default function App() {
       <div className="brand"><div className="brand-mark" aria-hidden="true"><i /></div><h1>Local Document Studio</h1></div>
       <nav className="module-nav" aria-label="Módulos">
         <button className="button" aria-pressed={module === 'documents'} onClick={() => setModule('documents')}>Documentos</button>
+        <button className="button" aria-pressed={module === 'artifacts'} onClick={() => setModule('artifacts')}>Archivos</button>
         <button className="button" aria-pressed={module === 'visual'} onClick={() => setModule('visual')}>Estudio IA</button>
       </nav>
-      <div className="header-actions" style={module === 'visual' ? { visibility: 'hidden' } : undefined}>
+      <div className="header-actions" style={module !== 'documents' ? { visibility: 'hidden' } : undefined}>
         {!!draftList.length && <select aria-label="Borradores locales" className="draft-picker" value={id ?? ''} disabled={!!busy}
           onChange={(event) => void reopen(event.target.value)}>
           <option value="" disabled>Borradores locales</option>
@@ -334,18 +335,15 @@ export default function App() {
         {document &&
           <Inspector info={info} document={document} page={page} onBlock={(rect, text) =>
             update({ selection: rect, typography: { ...initialTypography, text: text.trimEnd() }, editing: undefined })} />}
-        <RestorationPanel documentId={document?.id} page={page} />
+        <RestorationPanel documentId={document?.id} page={page} linkedImage={restorationImage}
+          addRestored={(id) => { setPages((current) => [...current, { kind: 'restored', id, page: 1, name: 'Copia restaurada' }]); setModule('artifacts') }} />
         {document ? <>
           <OcrPanel key={document.id} id={document.id} page={page} corrections={draft?.current.corrections ?? {}} onRegions={setRegions}
             exportId={draft?.lastExport} language={draft?.ocrLanguages?.[page] ?? 'es'}
             onLanguage={(language) => update({ ocrLanguages: { ...draft?.ocrLanguages, [page]: language } })}
             onCorrect={(key, text) => change('Revisar transcripción OCR', (ops) => ({ ...ops, corrections: { ...ops.corrections, [key]: text } }))} />
-          <section className="annotations">
-            <label className="check"><input type="checkbox" checked={templateAuthorized} onChange={(event) => setTemplateAuthorized(event.target.checked)} />
-              Esta plantilla es propia o tengo permiso para editar su contenido.</label>
-          </section>
           <TemplateEditor value={draft?.typography ?? initialTypography} editing={draft?.editing}
-            allowed={templateAuthorized} blocks={blocks} active={!!selection}
+            blocks={blocks} active={!!selection}
             onChange={(typography) => update({ typography })} onSave={saveBlock} onEdit={editBlock}
             onRemove={(index) => change('Quitar bloque', (ops) => ({ ...ops, blocks: ops.blocks.filter((_, n) => n !== index) }),
               { editing: undefined, selection: undefined, typography: initialTypography })} />
@@ -375,22 +373,22 @@ export default function App() {
           </section>
           <section className="export-panel">
             <h2>Exportación</h2>
-            {document.signature_flags > 0 && <p className="small warning">El PDF tiene indicadores de firma. La copia modificada no conserva su validez.</p>}
-            <label className="check"><input type="checkbox" checked={authorized} onChange={(event) => setAuthorized(event.target.checked)} /> Tengo permiso para modificar y exportar esta copia.</label>
-            <button className="button primary" disabled={!copyReady || !!busy} onClick={() => void download()}>Exportar copia</button>
-            <small className="muted">La copia llevará una marca visible en cada página.</small>
+            {document.signature_flags > 0 && <p className="small warning">El PDF tiene indicadores de firma. La firma del original pierde validez en la exportación.</p>}
+            <button className="button primary" disabled={!!busy} onClick={() => void download()}>Exportar copia</button>
           </section>
         </> : <><div className="side-heading"><h2>Inspector</h2></div><p className="pane-hint">Importa un documento para consultar sus propiedades y preparar una copia anotada.</p></>}
       </aside>
     </main>
 
-    <VisualStudio visible={module === 'visual'} />
-    {module === 'visual' ? <footer className="status-bar"><span>Almacenamiento local</span></footer> :
+    <ArtifactWorkspace visible={module === 'artifacts'} activePdf={document} activeExport={draft?.lastExport}
+      pages={pages} setPages={setPages} sendToVisual={(image) => { setVisualImage({ ...image }); setModule('visual') }}
+      restoreImage={(image) => { setRestorationImage({ ...image }); setModule('documents') }} />
+    <VisualStudio visible={module === 'visual'} linkedImage={visualImage} />
     <footer className="status-bar">
-      <span title={document?.name}>{document ? document.name + ' · Original preservado' : 'Sin documento abierto'}</span>
-      {error || saveError ? <span className="error" role="alert">{error || saveError}</span> : <span role="status">{busy || status}</span>}
-      <span>{document ? sizeLabel(document.size) + ' · PDF' : 'Almacenamiento local'}</span>
-    </footer>}
+      <span title={document?.name}>{module === 'documents' ? (document ? document.name + ' · Original preservado' : 'Sin documento abierto') : 'Almacenamiento local'}</span>
+      {module === 'documents' ? (error || saveError ? <span className="error" role="alert">{error || saveError}</span> : <span role="status">{busy || status}</span>) : <span />}
+      <ResourceStatus />
+    </footer>
 
     <dialog ref={dialog} onClose={() => { previewVersion.current++; setPreviewOpen(false); setComparison(''); setPreviewBusy(false) }} onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close() }}>
       <div className="dialog-content">
@@ -408,7 +406,6 @@ export default function App() {
         </div>}
         {previewBusy && <p role="status">Comprobando texto, regiones y procedencia…</p>}
         {previewIssue && <p className="error" role="alert">{previewIssue}</p>}
-        {hasChanges && !copyReady && <p className="small muted">Confirma los permisos de exportación para comparar con la copia de trabajo.</p>}
         {previewError && <p className="error" role="alert">No se pudo generar la previsualización.</p>}
       </div>
     </dialog>

@@ -1,6 +1,6 @@
 # Local Document Studio
 
-Aplicación web local para inspeccionar y anotar PDF, reconocer texto en escaneados, editar bloques de plantillas autorizadas y restaurar páginas e imágenes. Studio preserva el original y valida la copia antes de exportarla.
+Aplicación web local para inspeccionar y anotar PDF, reconocer texto en escaneados, editar bloques de plantillas propias y restaurar páginas e imágenes. Studio preserva el original y valida la copia antes de exportarla.
 
 ## Arranque en Windows
 
@@ -49,21 +49,31 @@ La raíz de datos predeterminada es `%USERPROFILE%\AI\work\local-document-studio
 2. Activa **Seleccionar región** y arrastra sobre la página. Elige contorno o resaltado y añade una nota opcional. Puedes quitar anotaciones antes de exportar.
 3. Revisa la página con **Previsualizar**. La vista usa el renderizado del servidor y superpone las anotaciones del borrador.
 4. En **OCR**, elige español o inglés y selecciona **Reconocer página**. Las regiones se resaltan en el visor. Puedes guardar una revisión de la transcripción sin alterar el PDF y comprobar la coincidencia con el texto extraíble cuando existe.
-5. Para editar una plantilla propia o autorizada, confirma el permiso de plantilla. Elige un bloque en **Página → Bloques de texto** o delimita una región. Introduce el texto y ajusta la tipografía, la alineación, la sangría y el espaciado. Guarda el bloque. Usa **Deshacer** y **Rehacer** en el historial.
-6. Confirma la autorización de exportación y abre **Previsualizar** para comparar la página original con la copia de trabajo validada. Si detecta desbordamiento o cambios inesperados, Studio muestra el error. **Exportar copia** guarda un PDF independiente con «COPIA MODIFICADA» en cada página. En el panel OCR puedes reconocer y contrastar el texto visible de la última copia exportada.
+5. Para editar una plantilla propia, elige un bloque en **Página → Bloques de texto** o delimita una región. Introduce el texto y ajusta la tipografía, la alineación, la sangría y el espaciado. Guarda el bloque. Usa **Deshacer** y **Rehacer** en el historial.
+6. Abre **Previsualizar** para comparar la página original con la copia de trabajo validada. Si detecta desbordamiento o cambios inesperados, Studio muestra el error. **Exportar copia** guarda un PDF independiente sin marcas añadidas. Puedes exportar el escaneo tal como se importó, incluso sin operaciones de edición. En el panel OCR puedes reconocer y contrastar el texto visible de la última copia exportada.
 7. El selector **Borradores locales** vuelve a abrir documentos guardados en el perfil y origen actuales del navegador. La recarga recupera el último borrador y pide volver a confirmar los permisos.
 
 [Vía de desarrollo](ROADMAP.md) · [Arquitectura](docs/ARCHITECTURE.md) · [Decisiones](docs/DECISIONS.md) · [Pruebas](docs/TESTING.md)
 
 ## Restauración visual
 
-Instala el entorno opcional con `.\scripts\install-restoration.ps1` y conserva el OCR local de Fase 2 para verificar resultados. En **Restauración visual**, usa la página visible del PDF o selecciona un PNG/JPEG. Prueba los ajustes, compara ambas imágenes y revisa las diferencias OCR. Cuando coincidan las transcripciones y confirmes la revisión y el permiso, descarga un PNG marcado como copia restaurada derivada.
+Instala el entorno opcional con `.\scripts\install-restoration.ps1` y conserva el OCR local de Fase 2 para verificar resultados. En **Restauración visual**, usa la página visible del PDF o selecciona un PNG, JPEG, WebP o TIFF estático. Prueba los ajustes, compara ambas imágenes y revisa las diferencias OCR. Cuando coincidan las transcripciones y confirmes la revisión visual, descarga el PNG restaurado con sus dimensiones y procedencia.
 
 [Instalación, modelos, límites y resultados de restauración](docs/RESTORATION.md)
 
 
 ## Estudio IA
 
-Para generar diseños o editar imágenes propias y plantillas gráficas autorizadas, instala ComfyUI Portable con `.\scripts\install-comfyui.ps1` y arráncalo en Windows con `.\scripts\start-comfyui.ps1`. Desde **Estudio IA**, elige un workflow, escribe una instrucción y configura las dimensiones y la semilla. Puedes volver a un resultado en el historial, compararlo con la imagen importada y exportar un PNG con marca visible y metadatos de procedencia. Detén el motor con `.\scripts\stop-comfyui.ps1`.
+Para generar diseños o editar imágenes propias y plantillas gráficas autorizadas, instala ComfyUI Portable con `.\scripts\install-comfyui.ps1` y arráncalo en Windows con `.\scripts\start-comfyui.ps1`. Desde **Estudio IA**, elige un workflow, escribe una instrucción y configura las dimensiones y la semilla. Puedes volver a un resultado en el historial, compararlo con la imagen importada y exportar un PNG con metadatos de procedencia. Detén el motor con `.\scripts\stop-comfyui.ps1`.
 
-[Instalación, arquitectura, modelo y límites de Estudio IA](docs/VISUAL.md) · [Benchmark](docs/TESTING.md#estudio-ia-fase-4)
+[Instalación, arquitectura, modelo y límites de Estudio IA](docs/VISUAL.md) · [Mediciones históricas](docs/TESTING.md#estudio-ia-fase-4)
+
+## Exportación de material propio
+
+Studio trabaja con archivos propios. Conserva la procedencia en metadatos y en el catálogo local. La apariencia, el texto OCR, los logotipos y los metadatos de origen carecen de efectos sobre la autorización de las operaciones. Las copias nuevas mantienen los píxeles o el contenido previstos por la operación y el original conserva su SHA-256. [Política técnica y compatibilidad](docs/EXPORTS.md)
+
+## DOCX, imágenes y composición PDF
+
+Abre **Archivos** para inspeccionar y editar fragmentos de texto en una copia DOCX, ajustar imágenes o componer un PDF a partir de páginas locales. **Exportaciones** reúne las copias descargables de los módulos. En la barra inferior, **Servicios IA** muestra el estado de cada motor y la memoria global disponible, además del desglose por proceso que pueda proporcionar el controlador.
+
+[Formatos, uso, arquitectura y límites de Fase 5](docs/PHASE5.md)

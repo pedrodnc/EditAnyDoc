@@ -53,13 +53,9 @@ class TemplateBlock(RegionAnnotation):
 
 class ExportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    authorized: bool
-    annotations: Annotated[list[RegionAnnotation], Field(max_length=100)]
+    authorized: bool = False  # Accepted for clients using the old contract.
+    annotations: Annotated[list[RegionAnnotation], Field(max_length=100)] = Field(
+        default_factory=list
+    )
     blocks: Annotated[list[TemplateBlock], Field(max_length=50)] = Field(default_factory=list)
     template_authorized: bool = False
-
-    @model_validator(mode="after")
-    def has_operations(self):
-        if not (self.annotations or self.blocks):
-            raise ValueError("Añade al menos una anotación o un bloque.")
-        return self

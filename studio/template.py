@@ -5,14 +5,13 @@ from pathlib import Path
 import pymupdf
 
 from .contracts import ExportRequest, TemplateBlock
+from .export_policy import pdf_provenance
 from .pdf import (
-    STAMP,
     PdfError,
     add_annotation,
     display_box,
     on_page,
     open_pdf,
-    stamp_page,
 )
 
 FONTS = {"sans": "helv", "serif": "tiro", "mono": "cour"}
@@ -69,7 +68,7 @@ def place_line(layout, block, box, line, indent, baseline, step):
     return baseline + step
 
 
-def insert_blocks(page, edits, boxes, stamp):
+def insert_blocks(page, edits, boxes):
     if not edits:
         return []
     annotations = list(page.annots() or ())
@@ -84,8 +83,6 @@ def insert_blocks(page, edits, boxes, stamp):
     layouts = []
     for edit, box in zip(edits, boxes, strict=True):
         pdf_box = box * page.derotation_matrix
-        if box.intersects(stamp):
-            raise PdfError("Un bloque se solapa con la marca de procedencia.")
         if any(pdf_box.intersects(other) for other in protected):
             raise PdfError("El bloque se solapa con una imagen, enlace, campo o anotación.")
         layouts.append(layout_text(edit, box))
@@ -148,7 +145,9 @@ def equal_outside(before, after, rectangles) -> bool:
     return True
 
 
-def checked_copy(source: Path, payload: ExportRequest, preview_page: int | None = None):
+def checked_copy(
+    source: Path, payload: ExportRequest, preview_page: int | None = None, *, sha256: str
+):
     with open_pdf(source) as document:
         if preview_page is not None:
             on_page(document, preview_page)
@@ -160,30 +159,26 @@ def checked_copy(source: Path, payload: ExportRequest, preview_page: int | None 
             for i, box in enumerate(boxes):
                 if any(box.intersects(other) for other in boxes[:i]):
                     raise PdfError(f"Hay bloques solapados en la página {number}.")
-            stamp = stamp_page(page, draw=False)
-            layouts = insert_blocks(page, edits, boxes, stamp)
-            allowed = boxes + [stamp]
+            layouts = insert_blocks(page, edits, boxes)
+            allowed = boxes.copy()
             for annotation in payload.annotations:
                 if annotation.page == number:
-                    box = add_annotation(page, annotation)
-                    if box.intersects(stamp):
-                        raise PdfError("Una anotación se solapa con la marca de procedencia.")
-                    allowed.append(box)
-            stamp_page(page)
-            specifications.append((allowed, layouts, boxes, stamp))
-        meta = dict(document.metadata or {})
-        meta["subject"] = STAMP
-        document.set_metadata(meta)
+                    allowed.append(add_annotation(page, annotation))
+            specifications.append((allowed, layouts, boxes))
+        pdf_provenance(
+            document,
+            {
+                "source_sha256": sha256,
+                "annotations": [item.page for item in payload.annotations],
+                "text_blocks": [item.page for item in payload.blocks],
+            },
+        )
         data = document.tobytes(garbage=3, deflate=True)
         preview = None
         with pymupdf.open(source) as original, pymupdf.open(stream=data) as copy:
-            if copy.metadata["subject"] != STAMP:
-                raise PdfError("No se pudo verificar el asunto de procedencia.")
             for page, before, specification in zip(copy, original, specifications, strict=True):
-                allowed, layouts, boxes, stamp = specification
+                allowed, layouts, boxes = specification
                 verify_text(page, layouts, boxes)
-                if STAMP not in page.get_textbox(stamp * page.derotation_matrix):
-                    raise PdfError("No se pudo verificar la marca de procedencia.")
                 scale = min(1200 / page.rect.width, 1600 / page.rect.height)
                 matrix = pymupdf.Matrix(scale, scale)
                 masks = sorted([(box * matrix).irect for box in allowed], key=lambda box: box.x0)

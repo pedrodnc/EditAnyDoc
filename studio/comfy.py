@@ -2,8 +2,11 @@
 
 import json
 from http.client import HTTPConnection, HTTPException
+from pathlib import Path
 from re import fullmatch
 from urllib.parse import urlencode
+
+from .resources import managed_listener
 
 HOST = "127.0.0.1"
 PORT = 8188
@@ -32,14 +35,31 @@ def execution_error(messages):
 
 
 class ComfyClient:
-    def __init__(self, port=PORT):
+    def __init__(self, port=PORT, *, runtime: Path | None = None):
         self.port = port
+        self.runtime = runtime
+
+    def managed(self):
+        return self.runtime is not None and managed_listener(self.runtime, self.port) is not None
+
+    def require_managed(self):
+        if self.runtime is not None and not self.managed():
+            raise ComfyError("La instancia de ComfyUI de Studio no está disponible.", "unavailable")
+
+    def idle(self):
+        queue = self.request("/queue")
+        return queue.get("queue_running") == [] and queue.get("queue_pending") == []
+
+    def release_if_idle(self):
+        if self.managed() and self.idle():
+            self.request("/free", {"unload_models": True, "free_memory": True})
 
     @property
     def socket_url(self):
         return f"ws://{HOST}:{self.port}/ws"
 
     def request(self, path, body=None, *, binary=False, missing=False):
+        self.require_managed()
         conn = HTTPConnection(HOST, self.port, timeout=3)
         limit = MAX_RESULT if binary else 2 * 1024**2
         try:

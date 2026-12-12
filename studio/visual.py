@@ -15,20 +15,20 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from PIL import Image, ImageDraw, ImageFont, PngImagePlugin
+from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import connect
 
 from .comfy import MODEL_FILES, ComfyClient, ComfyError, execution_error
-from .imaging import open_image
+from .export_policy import png_export
+from .imaging import IMAGE_TYPES, open_image
 from .storage import MAX_PDF_BYTES
 
 MODEL = "flux2-klein-4b"
 LABEL = "FLUX.2 [klein] 4B · FP8"
 DIMENSIONS = (512, 768, 1024, 1280, 1536)
 ACTIVE = {"queued", "running", "cancelling"}
-IMAGE_TYPES = {"image/png", "image/jpeg"}
 WORKFLOWS = Path(__file__).with_name("workflows")
 LOG = logging.getLogger(__name__)
 
@@ -42,7 +42,7 @@ class VisualRequest(BaseModel):
     height: Literal[512, 768, 1024, 1280, 1536] = 1024
     seed: Annotated[int, Field(ge=0, le=2**32 - 1)] | None = None
     source_id: UUID | None = None
-    authorized: Literal[True]
+    authorized: bool = False
 
     @model_validator(mode="after")
     def check_source(self):
@@ -74,10 +74,13 @@ def png_bytes(image, metadata=None):
 
 
 class VisualService:
-    def __init__(self, store, client=None, runtime=None):
+    def __init__(self, store, client=None, runtime=None, *, gpu=None, artifacts=None):
         self.store = store
-        self.client = client or ComfyClient()
         self.runtime = runtime or Path.home() / "AI" / "work" / "local-document-studio-comfyui"
+        self.client = client or ComfyClient(runtime=self.runtime)
+        self.managed_client = client is None
+        self.gpu = gpu
+        self.artifacts = artifacts
         self.root = store.root / "visual"
         self.guard = Lock()
         self.disk_guard = Lock()
@@ -137,14 +140,19 @@ class VisualService:
     def source(self, key):
         directory = self.folder("images", key)
         original = self.store._checked(directory / "original.image")
-        source = json.loads(self.metadata(directory).read_text("utf-8"))
+        try:
+            source = json.loads(self.metadata(directory).read_text("utf-8"))
+        except FileNotFoundError:
+            if self.artifacts is None:
+                raise
+            return self.artifacts.source("image", UUID(str(key)))
         if not self.store.matches_original(original, source):
             raise ComfyError("La imagen original cambió desde su importación.", "source_changed")
         return original, source
 
     def import_image(self, stage, media_type):
         path = stage / "original.image"
-        image = open_image(path)
+        image = open_image(path, media_type=media_type)
         # Re-encode previews without private EXIF and preserve the original bytes separately.
         image.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
         (stage / "preview.png").write_bytes(png_bytes(image))
@@ -161,8 +169,16 @@ class VisualService:
         if record["status"] == "cancelling":
             cancel.set()
         worker = Thread(target=self._work, args=(record, cancel, recovering), daemon=True)
+        if recovering and self.gpu:
+            self.gpu.reserve("comfyui")
         self.active = (record["id"], cancel, worker)
-        worker.start()
+        try:
+            worker.start()
+        except Exception:
+            self.active = None
+            if self.gpu:
+                self.gpu.release("comfyui")
+            raise
 
     def initialize(self):
         active = [record for record in self.latest(0, None) if record["status"] in ACTIVE]
@@ -183,6 +199,12 @@ class VisualService:
             available = self.availability()
             if not available["ready"]:
                 raise HTTPException(503, "Inicia ComfyUI e instala los pesos del modelo.")
+            if self.managed_client:
+                if not self.client.idle():
+                    raise HTTPException(
+                        409, "La cola de ComfyUI de Studio ya tiene un trabajo activo."
+                    )
+                self.gpu.require_headroom("comfyui")
             key = uuid4()
             settings = payload.model_dump(mode="json", exclude={"authorized"})
             if settings["seed"] is None:
@@ -196,13 +218,24 @@ class VisualService:
                 "created_at": datetime.now(UTC).isoformat(),
                 "comfyui_version": available["version"],
             }
-            with self.store.staging() as stage:
-                self.store.write_json(stage / "record.json", record)
-                destination = self.folder("jobs", key)
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                stage.rename(destination)
-            self._launch(record)
+            if self.gpu:
+                self.gpu.reserve("comfyui")
+            try:
+                with self.store.staging() as stage:
+                    self.store.write_json(stage / "record.json", record)
+                    destination = self.folder("jobs", key)
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    stage.rename(destination)
+                self._launch(record)
+            except Exception:
+                if self.gpu:
+                    self.gpu.release("comfyui")
+                raise
         return record.copy()
+
+    def prepare_restoration(self):
+        if self.managed_client and self.client.managed() and not self.client.idle():
+            raise HTTPException(409, "ComfyUI de Studio aún tiene un trabajo activo.")
 
     def cancel(self, key):
         with self.guard:
@@ -219,10 +252,11 @@ class VisualService:
             if active:
                 active[1].set()
         if active:
-            active[2].join(8)
+            active[2].join()
 
     def _socket(self, key):
         try:
+            self.client.require_managed()
             return connect(
                 f"{self.client.socket_url}?clientId={key}",
                 proxy=None,
@@ -230,7 +264,7 @@ class VisualService:
                 close_timeout=0.25,
                 max_size=2 * 1024**2,
             )
-        except (OSError, WebSocketException):
+        except (ComfyError, OSError, WebSocketException):
             return nullcontext(None)
 
     def _progress(self, socket, record):
@@ -320,6 +354,7 @@ class VisualService:
         reference = self.runtime / "input" / (prefix + ".png")
         started = monotonic()
         final = "failed"
+        submitted = recovering
         try:
             graph, record["workflow_sha256"] = make_graph(record)
             with self._socket(key) as socket:
@@ -336,9 +371,11 @@ class VisualService:
                     if not cancel.is_set():
                         try:
                             self.client.submit(key, graph)
+                            submitted = True
                         except ComfyError as exc:
                             if exc.code != "unavailable":
                                 raise
+                            submitted = True  # A timeout may occur after the server enqueues.
                 history, cancelled = self._wait(record, cancel, socket, started)
             if cancelled:
                 final = "cancelled"
@@ -353,6 +390,11 @@ class VisualService:
             LOG.error("Error interno de Estudio IA (%s).", type(exc).__name__)
             record.update(error="Estudio IA no pudo guardar el trabajo.", code="internal")
         finally:
+            if self.managed_client and submitted:
+                try:
+                    self.client.release_if_idle()
+                except ComfyError:
+                    LOG.warning("ComfyUI de Studio no confirmó la solicitud de liberar memoria.")
             try:
                 reference.unlink(missing_ok=True)
                 for temp in (self.runtime / "output").glob(prefix + "_*.png"):
@@ -373,6 +415,8 @@ class VisualService:
                     self.save(record)
                 finally:
                     self.active = None
+                    if self.gpu:
+                        self.gpu.release("comfyui")
 
     def result(self, key):
         record = self.record(key)
@@ -404,23 +448,8 @@ class VisualService:
             "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
             "result_sha256": record["result_sha256"],
         }
-        metadata = PngImagePlugin.PngInfo()
-        metadata.add_itxt(
-            "LocalDocumentStudio.Provenance", json.dumps(provenance, ensure_ascii=False)
-        )
         with Image.open(io.BytesIO(result)) as image:
-            height = max(36, image.width // 19)
-            stamped = Image.new("RGB", (image.width, image.height + height), "#1b1924")
-            stamped.paste(image, (0, 0))
-            label = "IMAGEN EDITADA CON IA" if source else "IMAGEN GENERADA CON IA"
-            ImageDraw.Draw(stamped).text(
-                (12, image.height + height // 2),
-                label,
-                font=ImageFont.load_default(size=max(14, height // 2)),
-                fill="white",
-                anchor="lm",
-            )
-        data = png_bytes(stamped, metadata)
+            data = png_export(image, provenance)
         if source:
             self.source(source["id"])
         return data
@@ -437,8 +466,8 @@ def routes(service, mutation):
     @router.post("/images", status_code=201, dependencies=write)
     async def upload(request: Request):
         media_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
-        if media_type not in IMAGE_TYPES:
-            raise HTTPException(415, "Envía una imagen PNG o JPEG.")
+        if media_type not in IMAGE_TYPES.values():
+            raise HTTPException(415, "Envía una imagen PNG, JPEG, WebP o TIFF.")
         with service.store.staging() as stage:
             size = 0
             with (stage / "original.image").open("xb") as file:
@@ -453,7 +482,11 @@ def routes(service, mutation):
     def preview(key: UUID):
         original, _ = service.source(key)
         path = service.store._checked(original.parent / "preview.png")
-        return Response(path.read_bytes(), media_type="image/png")
+        if path.is_file():
+            return Response(path.read_bytes(), media_type="image/png")
+        image = open_image(original)
+        image.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
+        return Response(png_bytes(image), media_type="image/png")
 
     @router.get("/jobs")
     def history(offset: int = 0, limit: int = 50):
@@ -480,8 +513,15 @@ def routes(service, mutation):
 
     @router.post("/jobs/{key}/export", dependencies=write)
     def export(key: UUID):
+        data = service.export(key)
+        if service.artifacts:
+            record = service.record(key)
+            sources = [record["source"]["sha256"]] if record["source"] else []
+            service.artifacts.publish(
+                data, "png", "image/png", sources, "visual", {"job": str(key)}
+            )
         return Response(
-            service.export(key),
+            data,
             media_type="image/png",
             headers={
                 "Content-Disposition": f'attachment; filename="estudio-ia-{key.hex[:12]}.png"',

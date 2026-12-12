@@ -16,10 +16,11 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from PIL import Image, ImageDraw, PngImagePlugin
+from PIL import Image
 from pydantic import BaseModel, Field
 
-from .imaging import MAX_PIXELS, open_image
+from .export_policy import png_export
+from .imaging import IMAGE_TYPES, MAX_PIXELS, open_image
 from .ocr import ENGINE as OCR_ENGINE
 from .ocr import OCR_LOCK, OcrError, OcrService
 from .pdf import PdfError, render_page
@@ -49,7 +50,7 @@ class StartRequest(Settings):
 
 class Review(BaseModel):
     reviewed: bool
-    authorized: bool
+    authorized: bool = False
 
 
 class Cancelled(Exception):
@@ -97,6 +98,7 @@ class Job:
     error: str | None = None
     comparison: dict | None = None
     metrics: dict | None = None
+    result_sha256: str | None = None
 
     def snapshot(self):
         return {
@@ -111,10 +113,15 @@ class Job:
 
 
 class RestorationService:
-    def __init__(self, store: DocumentStore, ocr: OcrService):
+    def __init__(
+        self, store: DocumentStore, ocr: OcrService, *, gpu=None, visual=None, artifacts=None
+    ):
         ai = Path.home() / "AI"
         self.store = store
         self.ocr = ocr
+        self.gpu = gpu
+        self.visual = visual
+        self.artifacts = artifacts
         self.python = Path(
             os.environ.get("LDS_RESTORATION_PYTHON", ai / "tools/pytorch/Scripts/python.exe")
         )
@@ -148,7 +155,12 @@ class RestorationService:
             base = self.store._checked(self.store.root / f"image-{payload.source_id.hex}")
             original = self.store._checked(base / "original.image")
             metadata = self.store.sidecar(original, "image.json")
-            record = json.loads(metadata.read_text("utf-8"))
+            try:
+                record = json.loads(metadata.read_text("utf-8"))
+            except FileNotFoundError:
+                if self.artifacts is None:
+                    raise
+                original, record = self.artifacts.source("image", payload.source_id)
         if payload.page > record["pages"]:
             raise IndexError(payload.page)
         self.check_original(original, record)
@@ -168,11 +180,26 @@ class RestorationService:
             while len(self.jobs) >= MAX_JOBS:
                 _, (_, old_directory) = self.jobs.popitem(last=False)
                 old_directory.cleanup()
-            directory = TemporaryDirectory(prefix="restoration-", dir=self.store.root)
-            job = Job(uuid4(), payload, original, record, Path(directory.name))
-            self.jobs[job.id] = (job, directory)
-            self.thread = Thread(target=self.run, args=(job,), daemon=True)
-            self.thread.start()
+            cuda = self.gpu and payload.engine == "swinir"
+            directory = None
+            if cuda:
+                self.gpu.reserve("swinir")
+            try:
+                directory = TemporaryDirectory(prefix="restoration-", dir=self.store.root)
+                job = Job(uuid4(), payload, original, record, Path(directory.name))
+                self.thread = Thread(target=self.run, args=(job,), daemon=True)
+                self.jobs[job.id] = (job, directory)
+                try:
+                    self.thread.start()
+                except Exception:
+                    self.jobs.pop(job.id)
+                    raise
+            except Exception:
+                if cuda:
+                    self.gpu.release("swinir")
+                if directory is not None:
+                    directory.cleanup()
+                raise
             return job.snapshot()
 
     def find(self, job_id):
@@ -211,6 +238,9 @@ class RestorationService:
                 stderr=subprocess.DEVNULL,
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
+            cuda = self.gpu and source is None and job.request.engine == "swinir"
+            if cuda:
+                self.gpu.worker(process.pid, True)
             try:
                 while process.poll() is None:
                     if job.cancel.wait(0.12):
@@ -240,6 +270,8 @@ class RestorationService:
                     if process.poll() is None:
                         process.kill()
                     process.wait()
+                if cuda:
+                    self.gpu.worker(process.pid, False)
         if job.cancel.is_set():
             raise Cancelled
         if process.returncode:
@@ -279,8 +311,12 @@ class RestorationService:
 
     def run(self, job):
         started = perf_counter()
+        request = job.request
+        cuda = self.gpu and request.engine == "swinir"
         try:
-            request = job.request
+            if cuda:
+                self.visual.prepare_restoration()
+                self.gpu.require_headroom("swinir")
             source_png = job.directory / "source.png"
             if request.source == "document":
                 edge = 2400 if request.scale == 2 else MAX_EDGE
@@ -307,12 +343,16 @@ class RestorationService:
                 timeout=300,
                 stage=stage,
             )
+            if cuda:
+                self.gpu.release("swinir")
+                cuda = False
             comparison = self.verify_ocr(job)
             self.check_original(job.original, job.record)
             with self.lock:
                 if job.cancel.is_set():
                     raise Cancelled
                 job.metrics = metrics | {"total_ms": round((perf_counter() - started) * 1000)}
+                job.result_sha256 = self.store.hash_pdf(job.directory / "result.png")
                 job.comparison = comparison
                 job.progress = 100
                 job.state = "completed"
@@ -326,6 +366,9 @@ class RestorationService:
             state, message = "failed", exc.detail
         except Exception:
             state, message = "failed", "No se pudo completar la restauración local."
+        finally:
+            if cuda:
+                self.gpu.release("swinir")
         for path in job.directory.iterdir():
             try:
                 path.unlink(missing_ok=True)
@@ -343,32 +386,22 @@ class RestorationService:
         if job.state != "completed" or job.comparison["state"] != "match":
             raise HTTPException(409, "Exportación bloqueada hasta verificar una coincidencia OCR.")
         self.check_original(job.original, job.record)
-        with Image.open(job.directory / "result.png") as restored:
-            footer = 36
-            output = Image.new("RGB", (max(250, restored.width), restored.height + footer), "white")
-            output.paste(restored, (0, 0))
-            draw = ImageDraw.Draw(output)
-            draw.rectangle((0, restored.height, output.width, restored.height + 1), fill="#a24125")
-            draw.text((8, restored.height + 10), "COPIA RESTAURADA - DERIVADA", fill="#722b18")
-        provenance = PngImagePlugin.PngInfo()
-        provenance.add_text("Description", "Local Document Studio - Copia restaurada derivada")
-        provenance.add_itxt(
-            "Provenance",
-            json.dumps(
-                {
-                    "source_sha256": job.record["sha256"],
-                    "job_id": str(job.id),
-                    "settings": job.request.model_dump(mode="json", exclude={"source_id"}),
-                    "runtime": job.metrics["runtime"],
-                    "model": SWINIR_MODEL if job.request.engine == "swinir" else None,
-                    "ocr": job.comparison["engine"],
-                }
-            ),
-        )
-        payload = io.BytesIO()
-        output.save(payload, format="PNG", pnginfo=provenance)
+        result = (job.directory / "result.png").read_bytes()
+        if hashlib.sha256(result).hexdigest() != job.result_sha256:
+            raise HTTPException(409, "La restauración cambió tras la verificación OCR.")
+        provenance = {
+            "source_sha256": job.record["sha256"],
+            "result_sha256": job.result_sha256,
+            "job_id": str(job.id),
+            "settings": job.request.model_dump(mode="json", exclude={"source_id"}),
+            "runtime": job.metrics["runtime"],
+            "model": SWINIR_MODEL if job.request.engine == "swinir" else None,
+            "ocr": job.comparison["engine"],
+        }
+        with Image.open(io.BytesIO(result)) as restored:
+            data = png_export(restored, provenance, key="Provenance")
         self.check_original(job.original, job.record)
-        return payload.getvalue()
+        return data
 
 
 def routes(service: RestorationService, local_mutation):
@@ -381,8 +414,9 @@ def routes(service: RestorationService, local_mutation):
 
     @router.post("/images", status_code=201, dependencies=mutation)
     async def upload(request: Request):
-        if request.headers.get("content-type") not in {"image/png", "image/jpeg"}:
-            raise HTTPException(415, "Envía una imagen PNG o JPEG.")
+        mime = request.headers.get("content-type")
+        if mime not in IMAGE_TYPES.values():
+            raise HTTPException(415, "Envía una imagen PNG, JPEG, WebP o TIFF.")
         store = service.store
         image_id = uuid4()
         with store.staging() as stage:
@@ -399,7 +433,7 @@ def routes(service: RestorationService, local_mutation):
             # Decode independently of the MIME header.
             from fastapi.concurrency import run_in_threadpool
 
-            await run_in_threadpool(open_image, path)
+            await run_in_threadpool(open_image, path, media_type=mime)
             store.write_json(stage / "image.json", {"sha256": digest.hexdigest(), "pages": 1})
             stage.rename(store.root / f"image-{image_id.hex}")
         return {"id": image_id}
@@ -432,10 +466,15 @@ def routes(service: RestorationService, local_mutation):
 
     @router.post("/jobs/{job_id}/export", dependencies=mutation)
     def export(job_id: UUID, review: Review):
-        if not (review.reviewed and review.authorized):
-            raise HTTPException(403, "Confirma la revisión visual y el permiso para exportar.")
+        if not review.reviewed:
+            raise HTTPException(403, "Confirma la revisión visual de la restauración.")
         with service.lock:
-            data = service.export(service.find(job_id))
+            job = service.find(job_id)
+            data = service.export(job)
+        if service.artifacts:
+            service.artifacts.publish(
+                data, "png", "image/png", [job.record["sha256"]], "restored", {"job": str(job_id)}
+            )
         filename = f"copia-restaurada-{job_id.hex[:8]}.png"
         return Response(
             data,

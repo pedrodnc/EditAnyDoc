@@ -6,7 +6,6 @@ from fastapi.testclient import TestClient
 
 from studio.app import create_app
 from studio.ocr import OcrError, OcrService, compare_transcription
-from studio.pdf import STAMP
 from studio.template import equal_outside
 
 from .synthetic import BODY, TITLE, sample_pdf
@@ -41,10 +40,8 @@ def test_template_preview_and_copy_preserve_literal_text_and_original(client, tm
     record = upload(client, original).json()
     base = f"/api/documents/{record['id']}"
     data = template_options(BLOCK)
-    denied = client.post(
-        base + "/exports", headers=LOCAL, json=data | {"template_authorized": False}
-    )
-    assert denied.status_code == 403
+    data.pop("template_authorized")
+    data.pop("authorized")
     preview = client.post(base + "/pages/1/working-preview", headers=LOCAL, json=data)
     assert preview.status_code == 200, preview.text
     assert preview.headers["content-type"] == "image/png"
@@ -54,8 +51,8 @@ def test_template_preview_and_copy_preserve_literal_text_and_original(client, tm
     copy = client.get(result.json()["download"]).content
     assert client.get(base + "/original").content == original
     with pymupdf.open(stream=copy) as edited:
-        assert edited.metadata["subject"] == STAMP
-        assert all(STAMP in page.get_text() for page in edited)
+        assert record["sha256"] in edited.metadata["keywords"]
+        assert all("COPIA MODIFICADA" not in page.get_text() for page in edited)
         text = edited[0].get_text()
         assert BLOCK["text"] in text
         assert TITLE not in text
@@ -63,6 +60,19 @@ def test_template_preview_and_copy_preserve_literal_text_and_original(client, tm
         page = edited[0]
         matrix = pymupdf.Matrix(1600 / page.rect.height, 1600 / page.rect.height)
         assert page.get_pixmap(matrix=matrix).tobytes("png") == preview.content
+
+
+def test_clean_template_can_edit_the_former_stamp_area(client):
+    original = sample_pdf("native")
+    record = upload(client, original).json()
+    url = f"/api/documents/{record['id']}"
+    block = BLOCK | {"rect": [0.65, 0.002, 0.99, 0.06], "text": "Archivo propio", "size": 8}
+    result = client.post(url + "/exports", headers=LOCAL, json={"blocks": [block]})
+    assert result.status_code == 201, result.text
+    with pymupdf.open(stream=client.get(result.json()["download"]).content) as doc:
+        assert "Archivo propio" in doc[0].get_text()
+        assert "COPIA MODIFICADA" not in doc[0].get_text()
+    assert client.get(url + "/original").content == original
 
 
 def test_reflow_preserves_paragraph_content_and_rotation(client):
@@ -79,7 +89,7 @@ def test_reflow_preserves_paragraph_content_and_rotation(client):
     with pymupdf.open(stream=client.get(result.json()["download"]).content) as edited:
         assert "Mapa del jardín" in edited[0].get_text()
         assert "Segunda ficha." in edited[0].get_text()
-        assert STAMP in edited[0].get_text()
+        assert "COPIA MODIFICADA" not in edited[0].get_text()
 
 
 @pytest.mark.parametrize(
@@ -88,7 +98,7 @@ def test_reflow_preserves_paragraph_content_and_rotation(client):
         ([BLOCK | {"size": 96}], "Desbordamiento"),
         ([BLOCK, BLOCK], "solapados"),
         ([BLOCK | {"page": 2}], "imagen"),
-        ([BLOCK | {"rect": [0.7, 0, 0.99, 0.04]}], "procedencia"),
+        ([BLOCK | {"rect": [0.7, 0, 0.99, 0.04], "size": 96}], "Desbordamiento"),
     ],
 )
 def test_export_rejects_bad_layout(client, tmp_path, blocks, detail):

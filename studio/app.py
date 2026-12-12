@@ -12,10 +12,14 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .artifacts import Artifacts
+from .artifacts import routes as artifact_routes
 from .comfy import ComfyError
 from .contracts import ExportRequest
+from .export_policy import download_name
 from .ocr import OcrError, OcrService
 from .pdf import PdfError, inspect_document, inspect_page, render_page
+from .resources import GpuCoordinator, managed_listener
 from .restoration import RestorationService
 from .restoration import routes as restoration_routes
 from .storage import MAX_PDF_BYTES, DocumentStore, pdf_name
@@ -35,8 +39,10 @@ def create_app(work_dir: Path | None = None, *, comfy_client=None, comfy_runtime
     store = DocumentStore(work_dir or Path(os.environ.get("LDS_WORK_DIR", default)))
 
     ocr = OcrService(store)
-    restoration = RestorationService(store, ocr)
-    visual = VisualService(store, comfy_client, comfy_runtime)
+    artifacts = Artifacts(store)
+    gpu = GpuCoordinator()
+    visual = VisualService(store, comfy_client, comfy_runtime, gpu=gpu, artifacts=artifacts)
+    restoration = RestorationService(store, ocr, gpu=gpu, visual=visual, artifacts=artifacts)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -58,7 +64,13 @@ def create_app(work_dir: Path | None = None, *, comfy_client=None, comfy_runtime
             limit = (
                 MAX_PDF_BYTES
                 if request.url.path
-                in {"/api/documents", "/api/restoration/images", "/api/visual/images"}
+                in {
+                    "/api/documents",
+                    "/api/restoration/images",
+                    "/api/visual/images",
+                    "/api/artifacts/docx",
+                    "/api/artifacts/image",
+                }
                 else 512 * 1024
             )
             if int(length) > limit:
@@ -92,6 +104,18 @@ def create_app(work_dir: Path | None = None, *, comfy_client=None, comfy_runtime
 
     app.include_router(restoration_routes(restoration, local_mutation))
     app.include_router(visual_routes(visual, local_mutation))
+
+    app.include_router(artifact_routes(artifacts, restoration, local_mutation))
+
+    @app.get("/api/resources")
+    def resources():
+        pid = managed_listener(visual.runtime, visual.client.port)
+        status = visual.availability()
+        return gpu.snapshot(pid) | {
+            "comfyui_ready": status["ready"],
+            "restoration": restoration.engines(),
+            "ocr_ready": ocr.available(),
+        }
 
     @app.get("/api/health")
     def health():
@@ -174,10 +198,6 @@ def create_app(work_dir: Path | None = None, *, comfy_client=None, comfy_runtime
         return ocr.cached(path, record["sha256"], number, language)
 
     def verify_request(doc_id: UUID, payload: ExportRequest):
-        if payload.blocks and not payload.template_authorized:
-            raise HTTPException(403, "Confirma que es una plantilla propia o autorizada.")
-        if not payload.authorized:
-            raise HTTPException(403, "Confirma que tienes permiso para modificar esta copia.")
         original, record = store.document(doc_id)
         if any(
             operation.page > record["pages"] for operation in payload.annotations + payload.blocks
@@ -193,7 +213,7 @@ def create_app(work_dir: Path | None = None, *, comfy_client=None, comfy_runtime
     )
     def working_preview(doc_id: UUID, number: int, payload: ExportRequest):
         original, record = verify_request(doc_id, payload)
-        _, preview = checked_copy(original, payload, number)
+        _, preview = checked_copy(original, payload, number, sha256=record["sha256"])
         if not store.matches_original(original, record):
             raise HTTPException(409, "El archivo original cambió desde su importación.")
         return Response(preview, media_type="image/png")
@@ -203,7 +223,7 @@ def create_app(work_dir: Path | None = None, *, comfy_client=None, comfy_runtime
     )
     def export_document(doc_id: UUID, payload: ExportRequest):
         original, record = verify_request(doc_id, payload)
-        data, _ = checked_copy(original, payload)
+        data, _ = checked_copy(original, payload, sha256=record["sha256"])
         if not store.matches_original(original, record):
             raise HTTPException(409, "El archivo original cambió desde su importación.")
         export_id = uuid4()
@@ -223,7 +243,7 @@ def create_app(work_dir: Path | None = None, *, comfy_client=None, comfy_runtime
         output = store.export_path(original, export_id)
         if not output.is_file():
             raise FileNotFoundError(output.name)
-        name = f"{Path(record['name']).stem}-copia-modificada-{export_id.hex[:8]}.pdf"
+        name = download_name("pdf", export_id, stem=Path(record["name"]).stem)
         return FileResponse(output, media_type="application/pdf", filename=name)
 
     return app

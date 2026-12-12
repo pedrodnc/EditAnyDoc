@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ensureOk, json } from './api'
+import { imageAccept, imageMedia } from './ArtifactWorkspace'
 
 type Workflow = 'generate' | 'edit'
 type Source = { id: string; sha256: string }
@@ -32,7 +33,7 @@ const jobUrl = (job: Job) => base + '/jobs/' + job.id
 const sourceUrl = (source: Source) => base + '/images/' + source.id + '/preview'
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'La operación no se pudo completar.'
 
-export function VisualStudio({ visible }: { visible: boolean }) {
+export function VisualStudio({ visible, linkedImage }: { visible: boolean; linkedImage?: Source }) {
   const [status, setStatus] = useState<Status>()
   const [jobs, setJobs] = useState<Job[]>([])
   const [selected, setSelected] = useState<string>()
@@ -43,13 +44,19 @@ export function VisualStudio({ visible }: { visible: boolean }) {
   const [height, setHeight] = useState(1024)
   const [seed, setSeed] = useState('')
   const [source, setSource] = useState<Source>()
-  const [authorized, setAuthorized] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [hasMore, setHasMore] = useState(false)
   const active = jobs.find(isActive)
   const job = jobs.find((entry) => entry.id === selected)
   const allowed = status?.models.find((entry) => entry.id === model)?.workflows ?? []
+
+  useEffect(() => {
+    if (linkedImage) {
+      setWorkflow('edit')
+      setSource(linkedImage)
+    }
+  }, [linkedImage])
 
   useEffect(() => {
     if (!visible) return
@@ -98,18 +105,17 @@ export function VisualStudio({ visible }: { visible: boolean }) {
   function importImage(file?: File) {
     if (!file) return
     void perform(async () => {
-      const media = file.type || (/\.png$/i.test(file.name) ? 'image/png' : 'image/jpeg')
+      const media = imageMedia(file)
       setSource(await json<Source>(base + '/images', {
         method: 'POST', headers: { ...mutation, 'Content-Type': media }, body: file,
       }))
-      setAuthorized(false)
     })
   }
 
   async function start() {
     const created = await json<Job>(base + '/jobs', {
       method: 'POST', headers: { ...mutation, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, workflow, prompt, width, height, authorized,
+      body: JSON.stringify({ model, workflow, prompt, width, height,
         seed: seed === '' ? null : Number(seed), source_id: workflow === 'edit' ? source?.id : null }),
     })
     setSelected(created.id)
@@ -151,11 +157,11 @@ export function VisualStudio({ visible }: { visible: boolean }) {
           {status?.models.length ? status.models.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)
             : <option value="flux2-klein-4b">FLUX.2 [klein] 4B · FP8</option>}
         </select></label>
-        <label>Workflow<select value={workflow} onChange={(event) => { setWorkflow(event.target.value as Workflow); setAuthorized(false) }}>
+        <label>Workflow<select value={workflow} onChange={(event) => { setWorkflow(event.target.value as Workflow) }}>
           {(allowed.length ? allowed : ['generate', 'edit'] as const).map((id) => <option key={id} value={id}>{workflows[id]}</option>)}
         </select></label>
         {workflow === 'edit' && <div className="visual-input">
-          <label>Imagen propia o autorizada<input type="file" accept="image/png,image/jpeg" disabled={busy}
+          <label>Imagen de referencia<input type="file" accept={imageAccept} disabled={busy}
             onChange={(event) => { importImage(event.currentTarget.files?.[0]); event.currentTarget.value = '' }} /></label>
           {source && <img src={sourceUrl(source)} alt="Imagen importada" />}
         </div>}
@@ -171,10 +177,7 @@ export function VisualStudio({ visible }: { visible: boolean }) {
         <label>Semilla <span className="muted small">opcional</span>
           <input type="number" min={0} max={4294967295} step={1} placeholder="Aleatoria" value={seed} onChange={(event) => setSeed(event.target.value)} />
         </label>
-        <label className="check"><input type="checkbox" checked={authorized} onChange={(event) => setAuthorized(event.target.checked)} />
-          Confirmo que el material es propio o autorizado y que identificaré el resultado como generado o editado con IA.
-        </label>
-        <button className="button primary" disabled={!status?.ready || !!active || busy || !authorized || !prompt.trim() || (workflow === 'edit' && !source)}>
+        <button className="button primary" disabled={!status?.ready || !!active || busy || !prompt.trim() || (workflow === 'edit' && !source)}>
           {workflows[workflow]}
         </button>
         {active && <div className="visual-task">
@@ -189,7 +192,7 @@ export function VisualStudio({ visible }: { visible: boolean }) {
       <section className="visual-card visual-result" aria-label="Previsualización">
         <div className="panel-title">
           <h2>{job?.source ? 'Comparación' : 'Previsualización'}</h2>
-          {job?.status === 'completed' && <button className="button" disabled={busy} onClick={() => void perform(() => download(job))}>Exportar PNG identificado</button>}
+          {job?.status === 'completed' && <button className="button" disabled={busy} onClick={() => void perform(() => download(job))}>Exportar PNG</button>}
         </div>
         {job && <div className="visual-meta">
           <span>{states[job.status]} · {job.settings.width} × {job.settings.height} · semilla {job.settings.seed}</span>

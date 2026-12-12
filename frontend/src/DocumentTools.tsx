@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { getOcr } from './api'
 import type { Block, OcrResult, Rect, Typography } from './api'
 
-export function TemplateEditor({ value, editing, allowed, blocks, active, onChange, onSave, onEdit, onRemove }:
-  { value: Typography; editing?: number; allowed: boolean; blocks: Block[]; active: boolean
+export function TemplateEditor({ value, editing, blocks, active, onChange, onSave, onEdit, onRemove }:
+  { value: Typography; editing?: number; blocks: Block[]; active: boolean
     onChange: (value: Typography) => void; onSave: () => void
     onEdit: (index: number) => void; onRemove: (index: number) => void }) {
   const number = (label: string, key: 'size' | 'line_height' | 'indent' | 'paragraph_gap',
@@ -33,9 +33,8 @@ export function TemplateEditor({ value, editing, allowed, blocks, active, onChan
         {number('Sangría (pt)', 'indent', 0, 72)}
         {number('Entre párrafos (pt)', 'paragraph_gap', 0, 72)}
       </div>
-      <button className="button" disabled={!allowed || !valid || !value.text.trim() || (editing === undefined && blocks.length >= 50)}
+      <button className="button" disabled={!valid || !value.text.trim() || (editing === undefined && blocks.length >= 50)}
         onClick={onSave}>{editing === undefined ? 'Añadir bloque' : 'Guardar bloque'}</button>
-      {!allowed && <p className="small muted">Confirma la autorización de plantilla para editar el bloque.</p>}
     </div> : <p className="small muted">Elige un bloque detectado en Página o delimita una región.</p>}
     {blocks.map((block, index) => <div className="annotation-row" key={index}>
       <button className="annotation-jump" onClick={() => onEdit(index)}>Bloque {index + 1} · pág. {block.page}</button>

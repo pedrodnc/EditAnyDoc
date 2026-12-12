@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ensureOk, json } from './api'
+import { imageAccept, imageMedia } from './ArtifactWorkspace'
+import type { ImageSource } from './ArtifactWorkspace'
 
 type Engine = { id: string; name: string; available: boolean }
 type Comparison = {
@@ -36,10 +38,13 @@ function description(cause: unknown) {
   return cause instanceof Error ? cause.message : 'La operación no se pudo completar.'
 }
 
-export function RestorationPanel({ documentId, page }: { documentId?: string; page: number }) {
+export function RestorationPanel({ documentId, page, linkedImage, addRestored }: {
+  documentId?: string; page: number; linkedImage?: ImageSource; addRestored: (id: string) => void
+}) {
   const [engines, setEngines] = useState<Engine[]>([])
   const [engine, setEngine] = useState('opencv')
   const [file, setFile] = useState<File>()
+  const [existingImage, setExistingImage] = useState<ImageSource>()
   const [scale, setScale] = useState(1)
   const [language, setLanguage] = useState('es')
   const [denoise, setDenoise] = useState(false)
@@ -51,7 +56,6 @@ export function RestorationPanel({ documentId, page }: { documentId?: string; pa
   const [sourceLabel, setSourceLabel] = useState('')
   const [cancelling, setCancelling] = useState(false)
   const [reviewed, setReviewed] = useState(false)
-  const [authorized, setAuthorized] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [zoom, setZoom] = useState('fit')
   const [error, setError] = useState('')
@@ -61,6 +65,14 @@ export function RestorationPanel({ documentId, page }: { documentId?: string; pa
   const running = job?.state === 'running'
   const jobId = job?.id
   const jobUrl = root + '/jobs/' + jobId
+
+  useEffect(() => {
+    if (linkedImage) {
+      setFile(undefined)
+      setExistingImage(linkedImage)
+      if (imageInput.current) imageInput.current.value = ''
+    }
+  }, [linkedImage])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -104,14 +116,14 @@ export function RestorationPanel({ documentId, page }: { documentId?: string; pa
     setError('')
     setReviewed(false)
     setZoom('fit')
-    setAuthorized(false)
     try {
-      let sourceId = documentId
+      const imageSource = file || existingImage
+      let sourceId = existingImage?.id ?? documentId
       if (file) {
         const cached = imported.current?.file === file ? imported.current : null
         sourceId = cached?.id ?? (await json<{ id: string }>(root + '/images', {
           method: 'POST',
-          headers: { ...localHeader, 'Content-Type': /\.png$/i.test(file.name) ? 'image/png' : 'image/jpeg' },
+          headers: { ...localHeader, 'Content-Type': imageMedia(file) },
           body: file,
         })).id
         imported.current = { file, id: sourceId }
@@ -119,12 +131,12 @@ export function RestorationPanel({ documentId, page }: { documentId?: string; pa
       const result = await json<Job>(root + '/jobs', {
         method: 'POST', headers: jsonHeaders,
         body: JSON.stringify({
-          source: file ? 'image' : 'document', source_id: sourceId, page: file ? 1 : page,
+          source: imageSource ? 'image' : 'document', source_id: sourceId, page: imageSource ? 1 : page,
           engine, scale, denoise, illumination, contrast, strength, language,
         }),
       })
       setJob(result)
-      setSourceLabel(file ? 'Imagen seleccionada' : 'Página ' + page)
+      setSourceLabel(existingImage?.name ?? (file ? 'Imagen seleccionada' : 'Página ' + page))
     } catch (cause) {
       setError(description(cause))
     } finally {
@@ -147,7 +159,7 @@ export function RestorationPanel({ documentId, page }: { documentId?: string; pa
     setError('')
     try {
       const response = await fetch(jobUrl + '/export', {
-        method: 'POST', headers: jsonHeaders, body: JSON.stringify({ reviewed, authorized }),
+        method: 'POST', headers: jsonHeaders, body: JSON.stringify({ reviewed }),
       })
       await ensureOk(response)
       const url = URL.createObjectURL(await response.blob())
@@ -167,11 +179,12 @@ export function RestorationPanel({ documentId, page }: { documentId?: string; pa
     <div className="panel-title"><h2>Restauración visual</h2></div>
     <fieldset disabled={running || submitting || exporting}>
       <div className="annotation-form">
-        <p className="small muted">{file ? file.name : documentId ? 'Origen · Página ' + page : 'Selecciona una imagen o abre un PDF.'}</p>
-        <label>Imagen PNG o JPEG <input ref={imageInput} type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg"
-          onChange={(event) => setFile(event.target.files?.[0])} /></label>
-        {file && <button className="button" onClick={() => {
+        <p className="small muted">{(file ?? existingImage)?.name ?? (documentId ? 'Origen · Página ' + page : 'Selecciona una imagen o abre un PDF.')}</p>
+        <label>Imagen PNG, JPEG, WebP o TIFF <input ref={imageInput} type="file" accept={imageAccept}
+          onChange={(event) => { setFile(event.target.files?.[0]); setExistingImage(undefined) }} /></label>
+        {(file || existingImage) && <button className="button" onClick={() => {
           setFile(undefined)
+          setExistingImage(undefined)
           imported.current = null
           if (imageInput.current) imageInput.current.value = ''
         }}>Quitar selección de imagen</button>}
@@ -193,7 +206,7 @@ export function RestorationPanel({ documentId, page }: { documentId?: string; pa
         <label>Verificar texto en<select value={language} onChange={(event) => setLanguage(event.target.value)}>
           <option value="es">Español</option><option value="en">Inglés</option>
         </select></label>
-        <button className="button primary" disabled={(!documentId && !file) || !engines.some((item) => item.id === engine && item.available)}
+        <button className="button primary" disabled={(!documentId && !file && !existingImage) || !engines.some((item) => item.id === engine && item.available)}
           onClick={() => void restore()}>{submitting ? 'Preparando…' : 'Restaurar'}</button>
       </div>
     </fieldset>
@@ -237,10 +250,12 @@ export function RestorationPanel({ documentId, page }: { documentId?: string; pa
         {job.metrics && <p className="muted small">{job.metrics.width} × {job.metrics.height} px · Motor {(job.metrics.elapsed_ms / 1000).toFixed(2)} s · RAM {job.metrics.peak_ram_mib} MiB · VRAM reservada {job.metrics.vram_reserved_mib} MiB</p>}
         {job.comparison.state === 'match' && <div className="annotation-form">
           <label className="check"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} /> He comparado el texto y los gráficos de ambas imágenes.</label>
-          <label className="check"><input type="checkbox" checked={authorized} onChange={(event) => setAuthorized(event.target.checked)} /> Tengo permiso para exportar esta copia.</label>
-          <button className="button primary" disabled={!reviewed || !authorized || exporting} onClick={() => void exportImage()}>
+          <button className="button primary" disabled={!reviewed || exporting} onClick={() => void exportImage()}>
             {exporting ? 'Preparando copia…' : 'Exportar PNG derivado'}
           </button>
+          <button className="button" disabled={!reviewed || !jobId} onClick={() => {
+            if (jobId) { dialog.current?.close(); addRestored(jobId) }
+          }}>Añadir restauración a la composición</button>
         </div>}
         {error && <p className="error small" role="alert">{error}</p>}
       </div>}

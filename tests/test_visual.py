@@ -143,7 +143,7 @@ def test_discovery_and_optional_document_service(visual):
         {"workflow": "../../main"},
         {"workflow": "edit"},
         {"prompt": "   "},
-        {"authorized": False},
+        {"authorized": "inválido"},
         {"width": 777},
         {"model": "untrusted"},
         {"workflow_json": {"1": {"class_type": "Remote"}}},
@@ -184,9 +184,14 @@ def test_import_job_history_and_original_provenance(visual):
     assert path.read_bytes() == original
     exported = client.post(BASE + "/jobs/" + job_id + "/export", headers=MUTATION)
     assert exported.status_code == 200 and "attachment" in exported.headers["Content-Disposition"]
-    with Image.open(io.BytesIO(exported.content)) as stamped:
-        assert stamped.width == 512 and stamped.height > 512
-        metadata = json.loads(stamped.info["LocalDocumentStudio.Provenance"])
+    result = client.get(BASE + "/jobs/" + job_id + "/result").content
+    with (
+        Image.open(io.BytesIO(exported.content)) as clean,
+        Image.open(io.BytesIO(result)) as preview,
+    ):
+        assert clean.size == (512, 512)
+        assert clean.tobytes() == preview.tobytes()
+        metadata = json.loads(clean.info["LocalDocumentStudio.Provenance"])
     assert metadata["source_sha256"] == original_sha
     assert metadata["classification"] == "derivado-ia"
     assert "prompt" not in metadata["settings"]

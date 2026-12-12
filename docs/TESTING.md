@@ -20,7 +20,7 @@ Para repetir la comprobación en navegador, genera un ejemplo en la raíz de tra
 uv run --locked python -c "from pathlib import Path; from tests.synthetic import sample_pdf; (Path.home() / 'AI' / 'work' / 'local-document-studio' / 'atlas-sintetico.pdf').write_bytes(sample_pdf('native', 'scanned', 'rotated'))"
 ```
 
-Arranca ambos servicios según el README y abre el visor. Importa el ejemplo, cambia de página y de zoom, consulta **Página** y **Documento**, añade una anotación con nota, abre la previsualización y exporta. Comprueba en la copia la marca visible de cada página. La aplicación conserva el PDF importado byte por byte.
+Arranca ambos servicios según el README y abre el visor. Importa el ejemplo, cambia de página y de zoom, consulta **Página** y **Documento**, añade una anotación con nota, abre la previsualización y exporta. Comprueba que la copia solo presenta los cambios solicitados y que las páginas sin operaciones mantienen sus píxeles. La aplicación conserva el PDF importado byte por byte.
 
 ## Verificación de Fase 2 · 2026-12-12
 
@@ -112,7 +112,7 @@ RTX 5060 Ti de 16 GB, driver 621.47, CUDA del wheel 13.0 y capacidad 12.0. Comfy
 | Cancelación de un trabajo de 1536 × 1536 | 0,31 | 0,69 | 14.765 | 5.102,8 |
 | Nueva generación a 512 × 512 tras cancelar | 4,31 | 4,81 | 15.604 | 5.379,9 |
 
-El máximo de ambos lotes fue de **15.883 MiB de VRAM global** y **6.632,1 MiB de RAM del proceso**. En el lote final, los picos fueron de 15.857 MiB y 6.455,7 MiB.
+El máximo de ambos lotes fue de **15.883 MiB de VRAM global** y **6.632,1 MiB de RAM del proceso**. En el lote final, los picos fueron de 15.857 MiB y 6.455,7 MiB. El valor de VRAM mide el dispositivo completo en WDDM y no permite identificar la VRAM de ComfyUI.
 
 El primer paso de muestreo llegó a los **25,45 s** en frío, incluyendo validación, carga y codificación de texto y primera iteración. El registro del sampler muestra unos 3 s para su propia inicialización y primer paso en esa ejecución. La prueba confirmó la cancelación en **0,44 s desde la solicitud**. La descarga de modelos vía `/free` dejó la GPU en 13.333 MiB frente a 15.121 MiB y el proceso en 2.671,3 MiB frente a 5.379,9 MiB. Para liberar el contexto completo, usa el script de parada. El lote final completó nueve trabajos y canceló uno, sin errores de memoria. Las pruebas automatizadas simulan un OOM y comprueban que se puede enviar otro trabajo. En el primer lote falló una edición al no encontrarse su entrada temporal. Se serializaron las lecturas y escrituras concurrentes del historial en Windows y el lote final repitió esa edición con éxito.
 
@@ -127,3 +127,30 @@ Inspección de imágenes:
 ### Verificación de la aplicación
 
 62 pruebas pytest, incluidas las 42 de Fase 3. Pasaron Ruff, la comprobación de formato, la instalación de ambos lockfiles, TypeScript y la compilación Vite. Chrome 159.0.8154.59 verificó generación y edición reales, comparación, PNG identificado, historial después de recargar, cancelación y lectura del PDF original con el mismo SHA-256. Con ComfyUI detenido, Chrome comprobó que Studio muestra su indisponibilidad y procesa PDFs. La regresión de Fase 3 repitió cancelación SwinIR, OCR, anotaciones, comparación y exportación conservadora. Los recorridos no registraron solicitudes HTTP externas de la página ni errores de JavaScript. Captura y ejemplo de descarga en `%USERPROFILE%\AI\work\local-document-studio-phase4-browser`.
+
+## Limitación metodológica de las mediciones de Fases 2 a 4
+
+El usuario ejecutaba otros modelos de IA locales durante parte del trabajo. Las series anteriores conservan valor como comprobaciones funcionales de aquel entorno. No reconstruyen la carga ajena de cada muestra ni constituyen un benchmark aislado. RAM del sistema, VRAM global y latencias pueden reflejar congestión y concurrencia. Los picos de RAM documentados como conjunto de trabajo corresponden al proceso muestreado. La VRAM asignada y reservada por PyTorch de Fase 3 corresponde al asignador del worker SwinIR. Los 15.883 MiB de Fase 4 son del dispositivo completo. No se repitieron lotes de rendimiento en Fase 5. La Fase 5 consulta el estado de las cargas ajenas y supedita los nuevos ensayos controlados a una fase posterior.
+
+## Verificación de Fase 5 · 2026-12-12
+
+Se conservaron las 62 pruebas existentes y se añadieron 23 para llegar a **85 pruebas**. Se validaron paquetes DOCX inválidos y funciones no editables, texto y estilos, integridad byte por byte de las partes no editadas, PNG/JPEG/WebP/TIFF, EXIF, transparencia, máscara opaca, autorización, procedencia, extracción, composición y estados de GPU. Los casos de GPU prueban exclusión, cancelación, recuperación, presión de memoria simulada, descarga solicitada únicamente en la instancia dedicada e inventario ajeno sin atribución de VRAM cuando el driver la omite.
+
+En Chrome **159.0.8154.59** con Vite y FastAPI reales en loopback se verificó la ruta de Fase 5, la regresión del editor PDF y OCR en español e inglés, OpenCV y exportación con OCR concordante, y la disponibilidad del editor con Estudio IA apagado. El recorrido usó documentos sintéticos, bloqueó solicitudes HTTP de la página a otros orígenes y terminó sin errores de JavaScript. Evidencias fuera de Git en `%USERPROFILE%/AI/work/local-document-studio-phase5-20261212120423`.
+
+Durante una lectura de `GET /api/resources` se observaron 13.906 MiB en uso global, 2.145 MiB libres y cómputo externo, con ComfyUI apagado. WDDM dejó el consumo por PID sin desglose. La lectura describe disponibilidad puntual y se mantuvo el trabajo ajeno. Las inferencias CUDA reales de SwinIR y FLUX.2 quedan pendientes de revalidación con margen suficiente. La coordinación y la gestión de errores se comprobaron con adaptadores y procesos controlados por pruebas.
+
+Con Studio en loopback y `LDS_PLAYWRIGHT_MODULE` configurado:
+
+```powershell
+node tests/browser_phase5.cjs
+node tests/browser_phase2.cjs
+node tests/browser_phase3.cjs --cpu-only
+node tests/browser_phase4.cjs --offline
+```
+
+## Revisión de la política de exportación · 2026-12-12
+
+La suite de partida superó 85 pruebas. Tras adaptar las comprobaciones a la nueva política y añadir dos casos, la suite superó 87. Los casos nuevos cubren un PDF escaneado que se exporta sin operaciones con todos los píxeles intactos y una plantilla sintética que edita la antigua zona reservada al sello. Las pruebas adaptadas comprueban texto y partes del DOCX, dimensiones de imágenes, rasterizados de restauración y Estudio IA, hashes y metadatos de procedencia. Ruff, TypeScript y la compilación Vite pasaron con los lockfiles existentes.
+
+Chrome 159.0.8154.59 verificó con FastAPI y Vite reales los recorridos de PDF escaneado, plantilla PDF, DOCX, WebP a TIFF, composición PDF, OCR ES/EN y restauración OpenCV. Se reimportó la descarga PDF y se comprobó la igualdad exacta de los píxeles de las páginas sin operaciones. La prueba de Estudio IA se ejecutó en modo offline en Chrome. La ruta de exportación PNG se probó con un resultado sintético y se comprobó su igualdad exacta de píxeles con la vista previa. Evidencias en `%USERPROFILE%/AI/work/local-document-studio-exportaciones-20261212`.

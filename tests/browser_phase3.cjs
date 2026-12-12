@@ -15,6 +15,7 @@ const png = execFileSync(python, [
 ], { cwd: repo, maxBuffer: 8 * 1024 * 1024 })
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const url = 'http://127.0.0.1:5173'
+const cpuOnly = process.argv.includes('--cpu-only')
 
 async function verify() {
   const browser = await chromium.launch({ channel: 'chrome' })
@@ -45,15 +46,17 @@ async function verify() {
     const panel = page.getByRole('region', { name: 'Restauración visual' })
     const engine = panel.getByLabel('Motor de restauración')
     const start = () => panel.getByRole('button', { name: 'Restaurar', exact: true }).click()
-    await engine.selectOption('swinir')
-    await start()
-    await page.getByRole('progressbar', { name: 'Progreso de restauración' }).waitFor()
-    await page.waitForFunction(() => Number(document.querySelector('progress')?.value) >= 15,
-      null, { timeout: 90000 })
-    await panel.getByRole('button', { name: 'Cancelar restauración' }).click()
-    await panel.getByText('Restauración cancelada', { exact: false }).waitFor()
-    assert.equal(await panel.getByRole('button', { name: 'Comparar restauración' }).count(), 0)
-    console.log('Cancelación SwinIR confirmada')
+    if (!cpuOnly) {
+      await engine.selectOption('swinir')
+      await start()
+      await page.getByRole('progressbar', { name: 'Progreso de restauración' }).waitFor()
+      await page.waitForFunction(() => Number(document.querySelector('progress')?.value) >= 15,
+        null, { timeout: 90000 })
+      await panel.getByRole('button', { name: 'Cancelar restauración' }).click()
+      await panel.getByText('Restauración cancelada', { exact: false }).waitFor()
+      assert.equal(await panel.getByRole('button', { name: 'Comparar restauración' }).count(), 0)
+      console.log('Cancelación SwinIR confirmada')
+    }
 
     await engine.selectOption('opencv')
     await panel.getByLabel('Corregir iluminación').uncheck()
@@ -78,8 +81,7 @@ async function verify() {
     const exportButton = dialog.getByRole('button', { name: 'Exportar PNG derivado' })
     assert.equal(await exportButton.isEnabled(), false)
     await dialog.getByLabel(/He comparado el texto/).check()
-    assert.equal(await exportButton.isEnabled(), false)
-    await dialog.getByLabel(/Tengo permiso para exportar/).check()
+    assert.equal(await exportButton.isEnabled(), true)
     const pendingDownload = page.waitForEvent('download')
     await exportButton.click()
     const download = await pendingDownload
@@ -91,21 +93,23 @@ async function verify() {
     await dialog.getByRole('button', { name: 'Cerrar' }).click()
     console.log('Página PDF, OCR coincidente, revisión, exportación e integridad comprobados')
 
-    await panel.getByLabel('Imagen PNG o JPEG').setInputFiles({
-      name: 'Atlas JPEG ficticio.png', mimeType: 'image/png', buffer: png,
-    })
-    await engine.selectOption('swinir')
-    await start()
-    await page.getByRole('progressbar', { name: 'Progreso de restauración' }).waitFor()
-    await panel.getByText('Imagen seleccionada · Restauración completada').waitFor({ timeout: 250000 })
-    await compare.click()
-    await dialog.getByText(/El OCR detectó diferencias/).waitFor()
-    assert.ok(await dialog.locator('.restoration-diffs').count())
-    assert.equal(await exportButton.count(), 0)
-    if (process.env.LDS_BROWSER_EVIDENCE) {
-      await page.screenshot({ path: path.join(process.env.LDS_BROWSER_EVIDENCE, 'restauracion-chrome.png') })
+    if (!cpuOnly) {
+      await panel.getByLabel('Imagen PNG, JPEG, WebP o TIFF').setInputFiles({
+        name: 'Atlas JPEG ficticio.png', mimeType: 'image/png', buffer: png,
+      })
+      await engine.selectOption('swinir')
+      await start()
+      await page.getByRole('progressbar', { name: 'Progreso de restauración' }).waitFor()
+      await panel.getByText('Imagen seleccionada · Restauración completada').waitFor({ timeout: 250000 })
+      await compare.click()
+      await dialog.getByText(/El OCR detectó diferencias/).waitFor()
+      assert.ok(await dialog.locator('.restoration-diffs').count())
+      assert.equal(await exportButton.count(), 0)
+      if (process.env.LDS_BROWSER_EVIDENCE) {
+        await page.screenshot({ path: path.join(process.env.LDS_BROWSER_EVIDENCE, 'restauracion-chrome.png') })
+      }
+      console.log('Imagen independiente, inferencia SwinIR y bloqueo de exportación por OCR comprobados')
     }
-    console.log('Imagen independiente, inferencia SwinIR y bloqueo de exportación por OCR comprobados')
     assert.deepEqual(errors, [])
     assert.deepEqual(external, [])
     console.log('Sin errores de JavaScript ni solicitudes HTTP externas')

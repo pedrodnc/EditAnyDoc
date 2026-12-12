@@ -220,18 +220,22 @@ def test_derivative_mark_provenance_and_source_integrity(client, tmp_path):
     assert client.get(job + "/preview/result").status_code == 200
     assert (
         client.post(
-            job + "/export", json={"reviewed": True, "authorized": False}, headers=MUTATION
+            job + "/export", json={"reviewed": False, "authorized": False}, headers=MUTATION
         ).status_code
         == 403
     )
-    review = {"reviewed": True, "authorized": True}
+    review = {"reviewed": True}
     exported = client.post(job + "/export", json=review, headers=MUTATION)
     assert exported.status_code == 200
     assert "copia-restaurada" in exported.headers["Content-Disposition"]
-    with Image.open(io.BytesIO(exported.content)) as derivative:
-        assert derivative.size == (320, 256)
+    rendered = client.get(job + "/preview/result").content
+    with (
+        Image.open(io.BytesIO(exported.content)) as derivative,
+        Image.open(io.BytesIO(rendered)) as preview,
+    ):
+        assert derivative.size == (320, 220)
+        assert derivative.tobytes() == preview.tobytes()
         assert derivative.getpixel((13, 19)) == (171, 171, 171)
-        assert derivative.getpixel((13, 220)) == (162, 65, 37)
         provenance = json.loads(derivative.info["Provenance"])
     assert provenance["source_sha256"] == hashlib.sha256(data).hexdigest()
     assert original.read_bytes() == data

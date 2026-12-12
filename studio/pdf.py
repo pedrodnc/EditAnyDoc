@@ -7,7 +7,6 @@ import pymupdf
 from .contracts import DocumentKind, PageRaster, RegionAnnotation
 
 MAX_PAGES = 250
-STAMP = "COPIA MODIFICADA"
 PDF_LOCK = Lock()
 
 
@@ -193,28 +192,3 @@ def add_annotation(page, instruction: RegionAnnotation):
     annot.set_info(title="Local Document Studio", content=instruction.note)
     annot.set_flags(annot.flags | pymupdf.PDF_ANNOT_IS_PRINT)
     return annot.rect * page.rotation_matrix
-
-
-def stamp_page(page, *, draw=True):
-    width, height = page.rect.width, page.rect.height
-    font_size = min(9, width / 10, height / 5)
-    text_width = pymupdf.get_text_length(STAMP, fontsize=font_size)
-    margin = min(8, width / 20, height / 20)
-    left = width - text_width - margin * 2
-    box = pymupdf.Rect(left, margin, width - margin, margin + 1.65 * font_size)
-    if not draw:
-        return box
-    page.draw_rect(
-        box * page.derotation_matrix,
-        color=None,
-        fill=(1, 1, 1),
-        fill_opacity=0.88,
-    )
-    position = pymupdf.Point(left + margin / 2, margin + 1.16 * font_size)
-    page.insert_text(
-        position * page.derotation_matrix,
-        STAMP,
-        fontsize=font_size,
-        rotate=page.rotation,
-        color=(0.11, 0.27, 0.29),
-    )

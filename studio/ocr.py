@@ -71,6 +71,14 @@ class OcrService:
         finally:
             OCR_LOCK.release()
 
+    def available(self):
+        try:
+            self.worker_command("es")
+            self.worker_command("en")
+        except OcrError:
+            return False
+        return True
+
     def worker_command(self, language: str) -> list[str]:
         required = (self.models / f"{model}_infer" for model in (DET, REC[language]))
         if not self.python.is_file() or any(

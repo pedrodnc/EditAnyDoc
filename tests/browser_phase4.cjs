@@ -49,7 +49,6 @@ async function verify() {
     } else {
       assert.equal((await (await available).json()).ready, true)
       await studio.getByText(/ComfyUI 0\.48\.0/).waitFor()
-      const consent = studio.getByLabel(/Confirmo que el material/)
       const size = async (value) => {
         await studio.getByLabel('Ancho').selectOption(value)
         await studio.getByLabel('Alto').selectOption(value)
@@ -58,7 +57,6 @@ async function verify() {
       const generate = studio.getByRole('button', { name: 'Generar imagen', exact: true })
       const configure = async (text) => {
         await studio.getByLabel('Instrucción').fill(text)
-        await consent.check()
       }
       await size('512')
       await configure('Flat poster with a large white star and the title NEBULA in bold letters.')
@@ -66,7 +64,7 @@ async function verify() {
       await result.waitFor({ timeout: 240000 })
       await studio.getByLabel('Workflow').selectOption('edit')
       const imported = page.waitForResponse((response) => response.url().endsWith('/api/visual/images'))
-      await studio.getByLabel('Imagen propia o autorizada').setInputFiles({ name: 'motivo.png', mimeType: 'image/png', buffer: png })
+      await studio.getByLabel('Imagen de referencia').setInputFiles({ name: 'motivo.png', mimeType: 'image/png', buffer: png })
       const source = await (await imported).json()
       assert.equal(source.sha256, sha(png))
       await studio.getByRole('img', { name: 'Imagen importada' }).waitFor()
@@ -80,7 +78,7 @@ async function verify() {
         return image?.complete && image.naturalWidth === 512
       })
       const downloaded = page.waitForEvent('download')
-      await studio.getByRole('button', { name: 'Exportar PNG identificado' }).click()
+      await studio.getByRole('button', { name: 'Exportar PNG' }).click()
       const file = await downloaded
       assert.match(file.suggestedFilename(), /^estudio-ia-[a-f0-9]+\.png$/)
       const pngBytes = await fs.readFile(await file.path())
@@ -102,7 +100,7 @@ async function verify() {
       await studio.getByRole('button', { name: 'Cancelar trabajo' }).click()
       await studio.getByText(/Cancelado · 1536 × 1536/).waitFor({ timeout: 45000 })
       assert.equal(await result.count(), 0)
-      console.log('Generación, edición, original, historial, comparación, PNG identificado y cancelación comprobados.')
+      console.log('Generación, edición, original, historial, comparación, PNG con procedencia y cancelación comprobados.')
     }
     await page.getByRole('button', { name: 'Documentos', exact: true }).click()
     await page.getByRole('region', { name: 'Visor PDF' }).waitFor()
