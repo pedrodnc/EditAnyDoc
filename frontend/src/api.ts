@@ -36,13 +36,13 @@ export function endpoint(id: string) {
   return '/api/documents/' + id
 }
 
-async function json<T>(url: string, init?: RequestInit): Promise<T> {
+export async function json<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init)
   await ensureOk(response)
   return response.json()
 }
 
-async function ensureOk(response: Response) {
+export async function ensureOk(response: Response) {
   if (!response.ok) {
     const body = await response.json().catch(() => null)
     throw new Error(typeof body?.detail === 'string' ? body.detail : 'La operación no se pudo completar.')

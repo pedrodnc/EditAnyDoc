@@ -15,6 +15,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .contracts import ExportRequest
 from .ocr import OcrError, OcrService
 from .pdf import PdfError, inspect_document, inspect_page, render_page
+from .restoration import RestorationService
+from .restoration import routes as restoration_routes
 from .storage import MAX_PDF_BYTES, DocumentStore, pdf_name
 from .template import checked_copy
 
@@ -30,11 +32,15 @@ def create_app(work_dir: Path | None = None) -> FastAPI:
     store = DocumentStore(work_dir or Path(os.environ.get("LDS_WORK_DIR", default)))
 
     ocr = OcrService(store)
+    restoration = RestorationService(store, ocr)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         store.create_root()
-        yield
+        try:
+            yield
+        finally:
+            await run_in_threadpool(restoration.close)
 
     app = FastAPI(title="Local Document Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
@@ -43,7 +49,11 @@ def create_app(work_dir: Path | None = None) -> FastAPI:
     async def private_responses(request: Request, call_next: Callable):
         length = request.headers.get("content-length")
         if length and length.isdecimal():
-            limit = MAX_PDF_BYTES if request.url.path == "/api/documents" else 512 * 1024
+            limit = (
+                MAX_PDF_BYTES
+                if request.url.path in {"/api/documents", "/api/restoration/images"}
+                else 512 * 1024
+            )
             if int(length) > limit:
                 return JSONResponse({"detail": "La solicitud supera el tamaño permitido."}, 413)
         response = await call_next(request)
@@ -67,6 +77,8 @@ def create_app(work_dir: Path | None = None) -> FastAPI:
     @app.exception_handler(FileNotFoundError)
     async def missing_file(_request: Request, _exc: FileNotFoundError):
         return JSONResponse({"detail": "El archivo solicitado no existe."}, 404)
+
+    app.include_router(restoration_routes(restoration, local_mutation))
 
     @app.get("/api/health")
     def health():

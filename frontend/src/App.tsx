@@ -1,3 +1,4 @@
+import { RestorationPanel } from './RestorationPanel'
 import { useEffect, useRef, useState } from 'react'
 import type { Annotation, DocumentInfo, PageInfo, Rect } from './api'
 import { endpoint, exportPdf, getDocument, getPage, importPdf, kinds, workingPreview } from './api'
@@ -325,9 +326,11 @@ export default function App() {
       </section>
 
       <aside className="inspector pane" aria-label="Inspector documental">
-        {document ? <>
+        {document &&
           <Inspector info={info} document={document} page={page} onBlock={(rect, text) =>
-            update({ selection: rect, typography: { ...initialTypography, text: text.trimEnd() }, editing: undefined })} />
+            update({ selection: rect, typography: { ...initialTypography, text: text.trimEnd() }, editing: undefined })} />}
+        <RestorationPanel documentId={document?.id} page={page} />
+        {document ? <>
           <OcrPanel key={document.id} id={document.id} page={page} corrections={draft?.current.corrections ?? {}} onRegions={setRegions}
             exportId={draft?.lastExport} language={draft?.ocrLanguages?.[page] ?? 'es'}
             onLanguage={(language) => update({ ocrLanguages: { ...draft?.ocrLanguages, [page]: language } })}

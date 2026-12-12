@@ -135,12 +135,12 @@ def inspect_page(path: Path, number: int) -> dict:
         }
 
 
-def render_page(path: Path, number: int, width: int) -> PageRaster:
+def render_page(path: Path, number: int, width: int, max_height: int = 2200) -> PageRaster:
     with open_pdf(path) as doc:
         page = on_page(doc, number)
         if page.rect.is_empty or page.rect.is_infinite:
             raise PdfError("La página tiene dimensiones inválidas.")
-        scale = min(width / page.rect.width, 2200 / page.rect.height)
+        scale = min(width / page.rect.width, max_height / page.rect.height)
         pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
         return PageRaster(pix.tobytes("png"), pix.width, pix.height)
 

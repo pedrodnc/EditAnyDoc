@@ -1,6 +1,6 @@
 # Local Document Studio
 
-Aplicación web local para inspeccionar y anotar PDF, reconocer texto en escaneados y editar bloques de plantillas autorizadas. Studio preserva el original y valida la copia antes de exportarla.
+Aplicación web local para inspeccionar y anotar PDF, reconocer texto en escaneados, editar bloques de plantillas autorizadas y restaurar páginas e imágenes. Studio preserva el original y valida la copia antes de exportarla.
 
 ## Arranque en Windows
 
@@ -54,3 +54,9 @@ La raíz de datos predeterminada es `%USERPROFILE%\AI\work\local-document-studio
 7. El selector **Borradores locales** vuelve a abrir documentos guardados en el perfil y origen actuales del navegador. La recarga recupera el último borrador y pide volver a confirmar los permisos.
 
 [Vía de desarrollo](ROADMAP.md) · [Arquitectura](docs/ARCHITECTURE.md) · [Decisiones](docs/DECISIONS.md) · [Pruebas](docs/TESTING.md)
+
+## Restauración visual
+
+Instala el entorno opcional con `.\scripts\install-restoration.ps1` y conserva el OCR local de Fase 2 para verificar resultados. En **Restauración visual**, usa la página visible del PDF o selecciona un PNG/JPEG. Prueba los ajustes, compara ambas imágenes y revisa las diferencias OCR. Cuando coincidan las transcripciones y confirmes la revisión y el permiso, descarga un PNG marcado como copia restaurada derivada.
+
+[Instalación, modelos, límites y resultados de restauración](docs/RESTORATION.md)

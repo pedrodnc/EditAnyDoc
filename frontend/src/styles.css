@@ -184,3 +184,14 @@ dialog::backdrop { background: #0a1119c9; }
   .surface { height: 62dvh; }
   .inspector { border: 0; border-top: 1px solid var(--line); }
 }
+.restoration-panel fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.restoration-panel input[type="file"] { width: 100%; font-size: .75rem; }
+.restoration-result { display: grid; gap: .55rem; margin-top: .6rem; }
+.restoration-result p { margin: 0; }
+.restoration-result progress { width: 100%; accent-color: var(--accent, #075e56); }
+.restoration-dialog .preview-paper img { width: 100%; height: auto; }
+.restoration-dialog .preview-paper { width: 100%; }
+.restoration-diffs { max-height: 15rem; overflow: auto; font-size: .875rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.restoration-zoom { display: flex; align-items: center; gap: .75rem; margin-bottom: .65rem; }
+.restoration-native-size .preview-paper { overflow: auto; max-height: 55vh; }
+.restoration-native-size .preview-paper img { width: auto; max-width: none; }

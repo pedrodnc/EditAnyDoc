@@ -71,7 +71,7 @@ class OcrService:
         finally:
             OCR_LOCK.release()
 
-    def run(self, source: Path, page: int, language: str) -> dict:
+    def worker_command(self, language: str) -> list[str]:
         required = (self.models / f"{model}_infer" for model in (DET, REC[language]))
         if not self.python.is_file() or any(
             not all(
@@ -80,17 +80,21 @@ class OcrService:
             for directory in required
         ):
             raise OcrError("El motor OCR local o sus pesos no están instalados.")
+        return [
+            str(self.python.resolve()),
+            "-I",
+            str(Path(__file__).with_name("ocr_worker.py")),
+            str(self.models.resolve()),
+            language,
+        ]
+
+    def run(self, source: Path, page: int, language: str) -> dict:
+        command = self.worker_command(language)
         started = perf_counter()
         raster = render_page(source, page, 1600)
         try:
             process = subprocess.run(
-                [
-                    str(self.python.resolve()),
-                    "-I",
-                    str(Path(__file__).with_name("ocr_worker.py")),
-                    str(self.models.resolve()),
-                    language,
-                ],
+                command,
                 input=raster.png,
                 capture_output=True,
                 creationflags=subprocess.CREATE_NO_WINDOW,

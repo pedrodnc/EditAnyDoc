@@ -27,9 +27,23 @@ Las regiones de edición se definen en la página visible. PyMuPDF elimina el te
 
 | Trabajo futuro | Contrato reutilizable |
 |---|---|
-| OCR | `PageRaster` entrega PNG y dimensiones. El JSON de OCR ya asocia las líneas y sus coordenadas al raster y al hash de origen. Se puede volver a medir con las mismas referencias sobre un futuro derivado. |
-| Procesamiento de imagen y restauración | La misma imagen orientada y la geometría normalizada permiten procesar y comparar regiones. Una intervención producirá un derivado en el almacén, con referencia al hash del original. |
 | ComfyUI y modelos visuales | El futuro adaptador consumirá el raster y, si aplica, la región normalizada, y devolverá un derivado con procedencia. ComfyUI correrá como servicio aislado. |
 | DOCX | El manejo de bytes, UUID y artefactos es ajeno al formato. Cuando se incorpore DOCX, su adaptador tendrá operaciones propias de formato. El visor PDF podrá consumir una representación PDF generada localmente. |
 
 La geometría de texto e imágenes de PyMuPDF se expresa en puntos de página sin rotar. Las anotaciones del cliente usan `[x0, y0, x1, y1]` en escala 0–1 sobre la **página visible**. El exportador transforma esas regiones a coordenadas PDF.
+
+## Restauración visual
+
+`RestorationService` coordina trabajos de una página o una imagen. `restoration_worker.py` recibe un PNG orientado y los parámetros validados, ejecuta OpenCV o SwinIR en un proceso aislado y devuelve PNG y métricas. La API reusa el worker OCR local sobre ambos rasterizados. Solo publica una descarga tras la doble verificación del hash, la coincidencia del texto detectado, la revisión visual y el permiso de copia.
+
+| Ruta HTTP | Función |
+|---|---|
+| `GET /api/restoration/engines` | Enumera motores y disponibilidad de archivos locales. |
+| `POST /api/restoration/images` | Conserva los bytes originales de un PNG/JPEG, con UUID y hash. |
+| `POST /api/restoration/jobs` | Inicia una tarea para imagen o página y devuelve el UUID del trabajo. |
+| `GET /api/restoration/jobs/{id}` | Devuelve progreso, estado, métricas y diferencias OCR. |
+| `DELETE /api/restoration/jobs/{id}` | Solicita cancelación y termina la inferencia activa. |
+| `GET /api/restoration/jobs/{id}/preview/{source\|result}` | Lee el raster de comparación. |
+| `POST /api/restoration/jobs/{id}/export` | Descarga el PNG marcado si pasa las verificaciones y se confirma revisión y autorización. |
+
+Los checkpoints están fuera del repositorio y se comprueban antes de cargar. El contrato de raster y resultado deja el worker sustituible por otro adaptador local en una fase futura. [Detalle de restauración](RESTORATION.md)
