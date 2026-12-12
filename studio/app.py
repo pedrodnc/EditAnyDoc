@@ -1,0 +1,151 @@
+import hashlib
+import os
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated
+from urllib.parse import unquote
+from uuid import UUID, uuid4
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse, Response
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from .contracts import ExportRequest
+from .pdf import PdfError, inspect_document, inspect_page, render_page, write_copy
+from .storage import MAX_PDF_BYTES, DocumentStore, pdf_name
+
+
+def local_mutation(request: Request):
+    # A browser from an unrelated origin cannot send this header without CORS approval.
+    if request.headers.get("x-document-studio") != "1":
+        raise HTTPException(403, "Solicitud local no reconocida.")
+
+
+def create_app(work_dir: Path | None = None) -> FastAPI:
+    default = Path.home() / "AI" / "work" / "local-document-studio"
+    store = DocumentStore(work_dir or Path(os.environ.get("LDS_WORK_DIR", default)))
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        store.create_root()
+        yield
+
+    app = FastAPI(title="Local Document Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+    @app.middleware("http")
+    async def private_responses(request: Request, call_next: Callable):
+        length = request.headers.get("content-length")
+        if length and length.isdecimal():
+            limit = MAX_PDF_BYTES if request.url.path == "/api/documents" else 512 * 1024
+            if int(length) > limit:
+                return JSONResponse({"detail": "La solicitud supera el tamaño permitido."}, 413)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        return response
+
+    @app.exception_handler(PdfError)
+    async def bad_pdf(_request: Request, exc: PdfError):
+        return JSONResponse({"detail": str(exc)}, 422)
+
+    @app.exception_handler(IndexError)
+    async def missing_page(_request: Request, _exc: IndexError):
+        return JSONResponse({"detail": "La página no existe."}, 404)
+
+    @app.exception_handler(FileNotFoundError)
+    async def missing_file(_request: Request, _exc: FileNotFoundError):
+        return JSONResponse({"detail": "El archivo solicitado no existe."}, 404)
+
+    @app.get("/api/health")
+    def health():
+        return {"status": "ok"}
+
+    @app.post("/api/documents", status_code=201, dependencies=[Depends(local_mutation)])
+    async def import_document(request: Request):
+        if request.headers.get("content-type", "").split(";", 1)[0] != "application/pdf":
+            raise HTTPException(415, "Envía el archivo como application/pdf.")
+        try:
+            name = pdf_name(unquote(request.headers.get("x-document-name", ""), errors="strict"))
+        except (ValueError, UnicodeError) as exc:
+            raise HTTPException(422, "Nombre de archivo PDF inválido.") from exc
+        with store.staging() as stage:
+            path = stage / "original.pdf"
+            digest = hashlib.sha256()
+            size = 0
+            with path.open("xb") as file:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > MAX_PDF_BYTES:
+                        raise HTTPException(413, "El límite por PDF es de 50 MiB.")
+                    digest.update(chunk)
+                    file.write(chunk)
+            with path.open("rb") as file:
+                if not file.read(5).startswith(b"%PDF-"):
+                    raise PdfError("El archivo no contiene una cabecera PDF válida.")
+            info = await run_in_threadpool(inspect_document, path)
+            record = store.publish(
+                stage, name, info["kind"], info["pages"], size, digest.hexdigest()
+            )
+        return record | info
+
+    @app.get("/api/documents/{doc_id}")
+    def details(doc_id: UUID):
+        path, record = store.document(doc_id)
+        return record | inspect_document(path)
+
+    @app.get("/api/documents/{doc_id}/original")
+    def original(doc_id: UUID):
+        path, _ = store.document(doc_id)
+        return FileResponse(path, media_type="application/pdf")
+
+    @app.get("/api/documents/{doc_id}/pages/{number}")
+    def page_details(doc_id: UUID, number: int):
+        path, _ = store.document(doc_id)
+        return inspect_page(path, number)
+
+    @app.get("/api/documents/{doc_id}/pages/{number}/preview")
+    def page_preview(
+        doc_id: UUID, number: int, width: Annotated[int, Query(ge=100, le=1600)] = 900
+    ):
+        path, _ = store.document(doc_id)
+        raster = render_page(path, number, width)
+        return Response(raster.png, media_type="image/png")
+
+    @app.post(
+        "/api/documents/{doc_id}/exports", status_code=201, dependencies=[Depends(local_mutation)]
+    )
+    def export_document(doc_id: UUID, payload: ExportRequest):
+        if not payload.authorized:
+            raise HTTPException(403, "Confirma que tienes permiso para modificar esta copia.")
+        original, record = store.document(doc_id)
+        if any(annot.page > record["pages"] for annot in payload.annotations):
+            raise HTTPException(422, "Una anotación referencia una página inexistente.")
+        if not store.matches_original(original, record):
+            raise HTTPException(409, "El archivo original cambió desde su importación.")
+        export_id = uuid4()
+        output = store.export_path(original, export_id)
+        temporary = output.with_suffix(".tmp")
+        try:
+            write_copy(original, temporary, payload.annotations)
+            temporary.replace(output)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return {"id": str(export_id), "download": f"/api/documents/{doc_id}/exports/{export_id}"}
+
+    @app.get("/api/documents/{doc_id}/exports/{export_id}")
+    def download_export(doc_id: UUID, export_id: UUID):
+        original, record = store.document(doc_id)
+        output = store.export_path(original, export_id)
+        if not output.is_file():
+            raise FileNotFoundError(output.name)
+        name = f"{Path(record['name']).stem}-copia-modificada-{export_id.hex[:8]}.pdf"
+        return FileResponse(output, media_type="application/pdf", filename=name)
+
+    return app
+
+
+app = create_app()

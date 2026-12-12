@@ -1,0 +1,7 @@
+# Decisiones técnicas
+
+- **PDF local con PyMuPDF y PDF.js.** PDF.js dibuja el original en el navegador y PyMuPDF inspecciona, genera PNG y exporta. Los recursos de PDF.js se sirven junto a Vite. PyMuPDF se fijó en **1.27.2.3** porque la versión **2.2** arrastra ONNX Runtime y módulos de análisis ML innecesarios para este alcance. PyMuPDF se ofrece bajo AGPLv3 o licencia comercial. Revisar la licencia antes de distribuir.
+- **Persistencia por archivos.** Una carpeta por UUID basta para el flujo actual. Guardar originales exactos, verificar su SHA-256 antes de exportar y publicar cada copia con un UUID permite regenerar y comparar sin sobrescribir.
+- **Anotaciones PDF editables.** Los contornos y resaltados son anotaciones PDF. La marca «COPIA MODIFICADA» es contenido visible en cada página de la copia. Las firmas pueden perder validez al exportar. El borrador vive en la sesión del navegador y se descarta al recargar.
+- **Clasificación heurística.** Una página con texto extraíble es nativa salvo que imágenes cubran al menos el 60 % del área, en cuyo caso se clasifica como mixta. Sin texto, esa cobertura indica escaneo. Las páginas que carecen de evidencia suficiente quedan sin clasificar. La cobertura de imagen puede confundir fotografías decorativas y escaneos. Esta fase carece de OCR.
+- **Límites de importación.** 50 MiB y 250 páginas. Se rechazan PDFs cifrados que requieren contraseña y archivos con nombres inválidos. La previsualización tiene dimensiones acotadas y las llamadas a PyMuPDF se serializan dentro de un único proceso.
