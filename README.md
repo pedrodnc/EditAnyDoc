@@ -1,6 +1,6 @@
 # Local Document Studio
 
-Aplicación web local para inspeccionar PDFs, anotar regiones y exportar una copia identificada. La Fase 1 admite PDF nativo, escaneado, mixto y páginas sin clasificar. Las anotaciones se editan en un borrador de la sesión y se guardan en la copia exportada.
+Aplicación web local para inspeccionar y anotar PDF, reconocer texto en escaneados y editar bloques de plantillas autorizadas. Studio preserva el original y valida la copia antes de exportarla.
 
 ## Arranque en Windows
 
@@ -11,6 +11,19 @@ Set-Location '<ruta-del-repositorio>'
 uv sync --locked
 npm.cmd --prefix frontend ci
 ```
+
+Desde PowerShell 7, inicia y detén ambos servicios con estos scripts:
+
+```powershell
+.\scripts\start.ps1
+.\scripts\stop.ps1
+```
+
+Abre [127.0.0.1:5173](http://127.0.0.1:5173). El arranque comprueba los puertos 8000 y 5173. La parada verifica la identidad y hora de inicio de los procesos registrados por Studio.
+
+Instala el OCR opcionalmente con `.\scripts\install-ocr.ps1`. Usa `-Uv <ruta-absoluta-a-uv.exe>` si uv está instalado fuera del PATH. El instalador solo descarga las dependencias CPU y tres pesos de inferencia. Las rutas predeterminadas están bajo `%USERPROFILE%\AI\tools\local-document-studio-ocr` y `%USERPROFILE%\AI\models\local-document-studio-ocr`.
+
+### Arranque en terminal para diagnóstico
 
 **Terminal 1 · API**
 
@@ -28,13 +41,16 @@ npm.cmd run dev
 
 Abre [127.0.0.1:5173](http://127.0.0.1:5173). Para detener los servicios, pulsa `Ctrl+C` en la terminal de Vite y en la terminal de Uvicorn. Para servir la compilación localmente usa `npm.cmd run build` seguido de `npm.cmd run preview`; su URL es [127.0.0.1:4173](http://127.0.0.1:4173) y usa la misma API local.
 
-La raíz de datos predeterminada es `%USERPROFILE%\AI\work\local-document-studio`. Para cambiarla, copia `.env.example` a `.env`, edita la ruta y añade `--env-file .env` después de `uv run --locked` al comando del backend. Mantén esa ruta fuera del repositorio.
+La raíz de datos predeterminada es `%USERPROFILE%\AI\work\local-document-studio`. Para cambiarla, copia `.env.example` a `.env` y edita la ruta. El script de arranque carga ese archivo al iniciar Uvicorn. Con el arranque en terminal, añade `--env-file .env` a los argumentos de Uvicorn. Mantén esa ruta fuera del repositorio.
 
 ## Uso
 
 1. Importa o arrastra un PDF de hasta 50 MiB y 250 páginas. El inspector muestra sus metadatos y los elementos detectados en la página seleccionada.
 2. Activa **Seleccionar región** y arrastra sobre la página. Elige contorno o resaltado y añade una nota opcional. Puedes quitar anotaciones antes de exportar.
 3. Revisa la página con **Previsualizar**. La vista usa el renderizado del servidor y superpone las anotaciones del borrador.
-4. Confirma la autorización y selecciona **Exportar copia**. La descarga incluye la marca visible «COPIA MODIFICADA». El archivo importado se guarda sin cambios y la exportación se guarda por separado.
+4. En **OCR**, elige español o inglés y selecciona **Reconocer página**. Las regiones se resaltan en el visor. Puedes guardar una revisión de la transcripción sin alterar el PDF y comprobar la coincidencia con el texto extraíble cuando existe.
+5. Para editar una plantilla propia o autorizada, confirma el permiso de plantilla. Elige un bloque en **Página → Bloques de texto** o delimita una región. Introduce el texto y ajusta la tipografía, la alineación, la sangría y el espaciado. Guarda el bloque. Usa **Deshacer** y **Rehacer** en el historial.
+6. Confirma la autorización de exportación y abre **Previsualizar** para comparar la página original con la copia de trabajo validada. Si detecta desbordamiento o cambios inesperados, Studio muestra el error. **Exportar copia** guarda un PDF independiente con «COPIA MODIFICADA» en cada página. En el panel OCR puedes reconocer y contrastar el texto visible de la última copia exportada.
+7. El selector **Borradores locales** vuelve a abrir documentos guardados en el perfil y origen actuales del navegador. La recarga recupera el último borrador y pide volver a confirmar los permisos.
 
 [Vía de desarrollo](ROADMAP.md) · [Arquitectura](docs/ARCHITECTURE.md) · [Decisiones](docs/DECISIONS.md) · [Pruebas](docs/TESTING.md)

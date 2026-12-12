@@ -30,6 +30,11 @@ temp/
 *.pdf
 *.docx
 *.odt
+*.rtf
+*.xlsx
+*.xls
+*.csv
+*.tsv
 *.png
 *.jpg
 *.jpeg
@@ -44,3 +49,13 @@ temp/
 *.pth
 *.log
 *.tmp
+*.pdiparams
+*.pdmodel
+*.ckpt
+*.pdparams
+*.tar
+*.sqlite*
+*.pfx
+*.p12
+*.kdbx
+.lds-runtime/

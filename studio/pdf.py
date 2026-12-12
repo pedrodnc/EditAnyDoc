@@ -86,13 +86,35 @@ def inspect_document(path: Path) -> dict:
 def inspect_page(path: Path, number: int) -> dict:
     with open_pdf(path) as doc:
         page = on_page(doc, number)
-        blocks = [
-            {"bbox": tuple(b[:4]), "text": b[4]}
-            for b in page.get_text(
-                "blocks", flags=pymupdf.TEXTFLAGS_BLOCKS & ~pymupdf.TEXT_PRESERVE_IMAGES, sort=True
+        blocks = []
+        text = page.get_text(
+            "dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES, sort=True
+        )
+        for block in text["blocks"]:
+            lines = block["lines"]
+            content = "\n".join("".join(span["text"] for span in line["spans"]) for line in lines)
+            if not content.strip():
+                continue
+            styles = sorted(
+                {
+                    (span["font"], round(span["size"], 2), f"#{span['color']:06x}")
+                    for line in lines
+                    for span in line["spans"]
+                }
             )
-            if b[4].strip()
-        ]
+            blocks.append(
+                {
+                    "bbox": block["bbox"],
+                    "rect": normalized_box(
+                        page, pymupdf.Rect(block["bbox"]) * page.rotation_matrix
+                    ),
+                    "text": content,
+                    "lines": len(lines),
+                    "typography": [
+                        {"font": face, "size": size, "color": color} for face, size, color in styles
+                    ],
+                }
+            )
         images = [
             {key: image[key] for key in ("bbox", "width", "height", "bpc", "cs-name")}
             for image in page.get_image_info()
@@ -123,15 +145,43 @@ def render_page(path: Path, number: int, width: int) -> PageRaster:
         return PageRaster(pix.tobytes("png"), pix.width, pix.height)
 
 
-def add_annotation(page, instruction: RegionAnnotation):
-    x0, y0, x1, y1 = instruction.rect
-    display_box = pymupdf.Rect(
+def display_box(page, rect):
+    x0, y0, x1, y1 = rect
+    return pymupdf.Rect(
         x0 * page.rect.width,
         y0 * page.rect.height,
         x1 * page.rect.width,
         y1 * page.rect.height,
     )
-    annot = page.add_rect_annot(display_box * page.derotation_matrix)
+
+
+def normalized_box(page, box):
+    bounds = page.rect
+    return tuple(
+        max(0, min(1, value / extent))
+        for value, extent in zip(box, (bounds.width, bounds.height) * 2, strict=True)
+    )
+
+
+def text_in_regions(path, number, regions):
+    with open_pdf(path) as document:
+        page = on_page(document, number)
+        # Word centers tolerate small differences between ink and typographic boxes.
+        words = [
+            (pymupdf.Rect(word[:4]) * page.rotation_matrix, word[4])
+            for word in page.get_text("words", sort=True)
+        ]
+        return [
+            " ".join(
+                word for box, word in words if (box.tl + box.br) / 2 in display_box(page, region)
+            )
+            for region in regions
+        ]
+
+
+def add_annotation(page, instruction: RegionAnnotation):
+    rect = display_box(page, instruction.rect)
+    annot = page.add_rect_annot(rect * page.derotation_matrix)
     if instruction.style == "highlight":
         annot.set_colors(stroke=(0.82, 0.52, 0.02), fill=(1, 0.79, 0.18))
         annot.set_border(width=1)
@@ -142,15 +192,18 @@ def add_annotation(page, instruction: RegionAnnotation):
         annot.update()
     annot.set_info(title="Local Document Studio", content=instruction.note)
     annot.set_flags(annot.flags | pymupdf.PDF_ANNOT_IS_PRINT)
+    return annot.rect * page.rotation_matrix
 
 
-def stamp_page(page):
+def stamp_page(page, *, draw=True):
     width, height = page.rect.width, page.rect.height
     font_size = min(9, width / 10, height / 5)
     text_width = pymupdf.get_text_length(STAMP, fontsize=font_size)
     margin = min(8, width / 20, height / 20)
     left = width - text_width - margin * 2
     box = pymupdf.Rect(left, margin, width - margin, margin + 1.65 * font_size)
+    if not draw:
+        return box
     page.draw_rect(
         box * page.derotation_matrix,
         color=None,
@@ -165,15 +218,3 @@ def stamp_page(page):
         rotate=page.rotation,
         color=(0.11, 0.27, 0.29),
     )
-
-
-def write_copy(source: Path, destination: Path, annotations: list[RegionAnnotation]):
-    with open_pdf(source) as doc:
-        for instruction in annotations:
-            add_annotation(on_page(doc, instruction.page), instruction)
-        for page in doc:
-            stamp_page(page)
-        meta = dict(doc.metadata or {})
-        meta["subject"] = STAMP
-        doc.set_metadata(meta)
-        doc.save(destination, garbage=3, deflate=True)

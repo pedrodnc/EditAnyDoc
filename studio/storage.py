@@ -4,7 +4,7 @@ import re
 import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from uuid import UUID, uuid4
 
 MAX_PDF_BYTES = 50 * 1024 * 1024
@@ -70,10 +70,26 @@ class DocumentStore:
             raise FileNotFoundError(str(doc_id))
         return original, json.loads(metadata.read_text("utf-8"))
 
+    def sidecar(self, original: Path, name: str) -> Path:
+        return self._checked(original.parent / name)
+
+    @staticmethod
+    def write_json(path: Path, value: dict):
+        with NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as file:
+            temporary = Path(file.name)
+        try:
+            temporary.write_text(json.dumps(value, ensure_ascii=False), "utf-8")
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
     def export_path(self, original: Path, export_id: UUID) -> Path:
         return self._checked(original.parent / "exports" / f"{export_id.hex}.pdf")
 
     @staticmethod
-    def matches_original(path: Path, record: dict) -> bool:
+    def hash_pdf(path: Path) -> str:
         with path.open("rb") as stream:
-            return hashlib.file_digest(stream, "sha256").hexdigest() == record["sha256"]
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+
+    def matches_original(self, path: Path, record: dict) -> bool:
+        return self.hash_pdf(path) == record["sha256"]

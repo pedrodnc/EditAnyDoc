@@ -1,0 +1,75 @@
+import type { Annotation, Block, DocumentInfo, OcrResult, Rect, Typography } from './api'
+
+export const initialTypography: Typography = {
+  text: '', family: 'sans', size: 12, color: '#182532', line_height: 1.15,
+  align: 'left', indent: 0, paragraph_gap: 4,
+}
+
+export type Operations = {
+  annotations: Annotation[]
+  blocks: Block[]
+  corrections: Record<string, string>
+}
+
+export type Entry = { label: string; operations: Operations }
+export type Draft = {
+  id: string
+  name: string
+  page: number
+  zoom: number
+  selection?: Rect
+  note: string
+  style: Annotation['style']
+  typography: Typography
+  editing?: number
+  lastExport?: string
+  ocrLanguages?: Record<number, OcrResult['language']>
+  current: Operations
+  past: Entry[]
+  future: Entry[]
+}
+
+export function newDraft(document: DocumentInfo): Draft {
+  return {
+    id: document.id, name: document.name, page: 1, zoom: 100, note: '', style: 'outline',
+    typography: initialTypography, current: { annotations: [], blocks: [], corrections: {} },
+    past: [], future: [],
+  }
+}
+
+const indexKey = 'lds.drafts.v1'
+export const activeKey = 'lds.active.v1'
+
+export function listDrafts(): { id: string; name: string }[] {
+  return JSON.parse(localStorage.getItem(indexKey) ?? '[]')
+}
+
+export function loadDraft(id: string): Draft | null {
+  return JSON.parse(localStorage.getItem(indexKey + '.' + id) ?? 'null')
+}
+
+export function saveDraft(draft: Draft) {
+  localStorage.setItem(indexKey + '.' + draft.id, JSON.stringify(draft))
+  const list = listDrafts().filter((item) => item.id !== draft.id)
+  localStorage.setItem(indexKey, JSON.stringify([{ id: draft.id, name: draft.name }, ...list]))
+  localStorage.setItem(activeKey, draft.id)
+}
+
+export function record(draft: Draft, label: string, current: Operations): Draft {
+  return {
+    ...draft, current, future: [],
+    past: [...draft.past, { label, operations: draft.current }].slice(-30),
+  }
+}
+
+export function move(draft: Draft, undo: boolean): Draft {
+  const stack = undo ? draft.past : draft.future
+  const entry = stack.at(-1)
+  if (!entry) return draft
+  const snapshot = { label: entry.label, operations: draft.current }
+  return {
+    ...draft, editing: undefined, selection: undefined, current: entry.operations,
+    past: undo ? stack.slice(0, -1) : [...draft.past, snapshot],
+    future: undo ? [...draft.future, snapshot] : stack.slice(0, -1),
+  }
+}

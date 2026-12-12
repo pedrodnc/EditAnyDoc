@@ -47,7 +47,7 @@ function box(start: Point, end: Point): Rect {
   ]
 }
 
-export function RegionLayer({ annotations, selection }: { annotations: Annotation[]; selection?: Rect }) {
+export function RegionLayer({ annotations, selection, ocr = [], blocks = [] }: { annotations: Annotation[]; selection?: Rect; ocr?: Rect[]; blocks?: Rect[] }) {
   const region = (rect: Rect, style: string, key: number | string): ReactNode => (
     <span key={key} className={'region ' + style} style={{
       left: rect[0] * 100 + '%', top: rect[1] * 100 + '%',
@@ -56,6 +56,8 @@ export function RegionLayer({ annotations, selection }: { annotations: Annotatio
   )
   return <div className="region-layer" aria-hidden="true">
     {annotations.map((item, index) => region(item.rect, item.style, index))}
+    {ocr.map((rect, index) => region(rect, 'ocr', 'ocr-' + index))}
+    {blocks.map((rect, index) => region(rect, 'template', 'block-' + index))}
     {selection && region(selection, 'selection', 'selection')}
   </div>
 }
@@ -67,10 +69,12 @@ type Props = {
   selecting: boolean
   selection?: Rect
   annotations: Annotation[]
+  ocr: Rect[]
+  blocks: Rect[]
   onSelect: (rect?: Rect) => void
 }
 
-export default function PdfCanvas({ pdf, page, width, selecting, selection, annotations, onSelect }: Props) {
+export default function PdfCanvas({ pdf, page, width, selecting, selection, annotations, ocr, blocks, onSelect }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const drag = useRef<{ start: Point; pointer: number } | null>(null)
   const [pending, setPending] = useState<Rect>()
@@ -129,7 +133,7 @@ export default function PdfCanvas({ pdf, page, width, selecting, selection, anno
       onLostPointerCapture={() => { drag.current = null; setPending(undefined) }}
     >
       <canvas ref={canvas} />
-      {rendered && <RegionLayer annotations={annotations} selection={pending ?? selection} />}
+      {rendered && <RegionLayer annotations={annotations} selection={pending ?? selection} ocr={ocr} blocks={blocks} />}
     </div>
   </>
 }

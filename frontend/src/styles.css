@@ -155,7 +155,17 @@ dialog::backdrop { background: #0a1119c9; }
 .dialog-content { padding: 16px; }
 .preview-paper { position: relative; width: fit-content; margin: 12px auto 0; }
 .preview-paper img { max-width: 100%; max-height: 72dvh; display: block; }
-.preview-stamp { position: absolute; top: 1%; right: 1%; padding: 1px 3px; background: #ffffffe0; color: #1c454a; font-size: clamp(6px, 1vw, 10px); }
+.comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.dialog-content figure { margin: 0; min-width: 0; }
+.dialog-content figcaption { margin-top: 12px; color: var(--muted); font-size: 13px; }
+.draft-picker { min-width: 0; max-width: 145px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+@media (max-width: 570px) { .draft-picker { max-width: 100px; } }
+.typography-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.typography-grid input, .typography-grid select { width: 100%; min-width: 0; }
+.history-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.block-detected { width: 100%; text-align: left; cursor: pointer; margin-top: 5px; }
+.region.ocr { border: 1px solid #6f40c5; background: #9468df2b; }
+.region.template { border: 1px dashed #1557af; background: #1a63b31c; }
 
 @media (max-width: 1000px) {
   .workspace { grid-template-columns: 132px minmax(0, 1fr) 238px; }

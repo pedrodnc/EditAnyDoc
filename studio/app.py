@@ -3,7 +3,7 @@ import os
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import unquote
 from uuid import UUID, uuid4
 
@@ -13,8 +13,10 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .contracts import ExportRequest
-from .pdf import PdfError, inspect_document, inspect_page, render_page, write_copy
+from .ocr import OcrError, OcrService
+from .pdf import PdfError, inspect_document, inspect_page, render_page
 from .storage import MAX_PDF_BYTES, DocumentStore, pdf_name
+from .template import checked_copy
 
 
 def local_mutation(request: Request):
@@ -26,6 +28,8 @@ def local_mutation(request: Request):
 def create_app(work_dir: Path | None = None) -> FastAPI:
     default = Path.home() / "AI" / "work" / "local-document-studio"
     store = DocumentStore(work_dir or Path(os.environ.get("LDS_WORK_DIR", default)))
+
+    ocr = OcrService(store)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -51,6 +55,10 @@ def create_app(work_dir: Path | None = None) -> FastAPI:
     @app.exception_handler(PdfError)
     async def bad_pdf(_request: Request, exc: PdfError):
         return JSONResponse({"detail": str(exc)}, 422)
+
+    @app.exception_handler(OcrError)
+    async def ocr_error(_request: Request, exc: OcrError):
+        return JSONResponse({"detail": str(exc)}, exc.status)
 
     @app.exception_handler(IndexError)
     async def missing_page(_request: Request, _exc: IndexError):
@@ -115,22 +123,70 @@ def create_app(work_dir: Path | None = None) -> FastAPI:
         raster = render_page(path, number, width)
         return Response(raster.png, media_type="image/png")
 
+    def ocr_source(doc_id: UUID, export_id: UUID | None):
+        original, record = store.document(doc_id)
+        if not store.matches_original(original, record):
+            raise HTTPException(409, "El archivo original cambió desde su importación.")
+        if export_id is None:
+            return original, record
+        copy = store.export_path(original, export_id)
+        return copy, record | {"sha256": store.hash_pdf(copy)}
+
+    @app.post("/api/documents/{doc_id}/pages/{number}/ocr", dependencies=[Depends(local_mutation)])
+    def recognize_page(
+        doc_id: UUID, number: int, language: Literal["es", "en"], export_id: UUID | None = None
+    ):
+        path, record = ocr_source(doc_id, export_id)
+        return ocr.process(path, record, number, language)
+
+    @app.get("/api/documents/{doc_id}/pages/{number}/ocr")
+    def cached_ocr(
+        doc_id: UUID, number: int, language: Literal["es", "en"], export_id: UUID | None = None
+    ):
+        path, record = ocr_source(doc_id, export_id)
+        if not 1 <= number <= record["pages"]:
+            raise IndexError(number)
+        return ocr.cached(path, record["sha256"], number, language)
+
+    def verify_request(doc_id: UUID, payload: ExportRequest):
+        if payload.blocks and not payload.template_authorized:
+            raise HTTPException(403, "Confirma que es una plantilla propia o autorizada.")
+        if not payload.authorized:
+            raise HTTPException(403, "Confirma que tienes permiso para modificar esta copia.")
+        original, record = store.document(doc_id)
+        if any(
+            operation.page > record["pages"] for operation in payload.annotations + payload.blocks
+        ):
+            raise HTTPException(422, "Una operación referencia una página inexistente.")
+        if not store.matches_original(original, record):
+            raise HTTPException(409, "El archivo original cambió desde su importación.")
+        return original, record
+
+    @app.post(
+        "/api/documents/{doc_id}/pages/{number}/working-preview",
+        dependencies=[Depends(local_mutation)],
+    )
+    def working_preview(doc_id: UUID, number: int, payload: ExportRequest):
+        original, record = verify_request(doc_id, payload)
+        _, preview = checked_copy(original, payload, number)
+        if not store.matches_original(original, record):
+            raise HTTPException(409, "El archivo original cambió desde su importación.")
+        return Response(preview, media_type="image/png")
+
     @app.post(
         "/api/documents/{doc_id}/exports", status_code=201, dependencies=[Depends(local_mutation)]
     )
     def export_document(doc_id: UUID, payload: ExportRequest):
-        if not payload.authorized:
-            raise HTTPException(403, "Confirma que tienes permiso para modificar esta copia.")
-        original, record = store.document(doc_id)
-        if any(annot.page > record["pages"] for annot in payload.annotations):
-            raise HTTPException(422, "Una anotación referencia una página inexistente.")
+        original, record = verify_request(doc_id, payload)
+        data, _ = checked_copy(original, payload)
         if not store.matches_original(original, record):
             raise HTTPException(409, "El archivo original cambió desde su importación.")
         export_id = uuid4()
         output = store.export_path(original, export_id)
         temporary = output.with_suffix(".tmp")
         try:
-            write_copy(original, temporary, payload.annotations)
+            with temporary.open("xb") as stream:
+                stream.write(data)
             temporary.replace(output)
         finally:
             temporary.unlink(missing_ok=True)
