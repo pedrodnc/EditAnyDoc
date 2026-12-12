@@ -11,3 +11,6 @@
 - **Preparación de Fase 3.** El raster orientado, los resultados OCR por página y el SHA-256 permiten comparar el documento de origen y un derivado de restauración futuro con el mismo detector. Se conserva la separación entre derivado, original y edición de transcripciones.
 
 - **Fase 3.** OpenCV CPU como referencia y SwinIR-M color JPEG30 como opción neuronal. La salida se trata como derivado de una página. El OCR y la revisión visual deben aprobarse antes de exportar. Los cambios de OCR se muestran sin inferir si se deben al documento, al modelo o al reconocedor. La comparación cuantitativa con transcripción conocida se reserva a las pruebas sintéticas. [Versiones, licencias y alcance](RESTORATION.md)
+
+
+- **Fase 4.** ComfyUI Portable NVIDIA y un único modelo público, FLUX.2 [klein] 4B destilado FP8 con codificador FP4. El proceso de inferencia, sus archivos de trabajo y sus pesos están fuera del repositorio y separados de OCR y restauración. El adaptador solo prepara workflows propios, versionados y locales. El historial y los resultados de imágenes originales o autorizadas se conservan aparte con UUID, hashes y marca de procedencia. [Selección y límites](VISUAL.md)

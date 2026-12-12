@@ -1,0 +1,34 @@
+{
+  "portable": {
+    "version": "0.48.0",
+    "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.48.0/ComfyUI_windows_portable_nvidia.7z",
+    "bytes": 2049102226,
+    "sha256": "66356e4e1bf2271f1198c52c6b4260ed6efbc7b606c951aac53df21ab41d3d08"
+  },
+  "models": [
+    {
+      "folder": "diffusion_models",
+      "repo": "black-forest-labs/FLUX.2-klein-4b-fp8",
+      "revision": "5b4408e59397a4a37ccb46afe426d8ed86379441",
+      "path": "flux-2-klein-4b-fp8.safetensors",
+      "bytes": 4070624520,
+      "sha256": "97ed34fe0567e436200f2faee3939b88f2b5d99f8af2a4dc16532c4245c0ccb6"
+    },
+    {
+      "folder": "text_encoders",
+      "repo": "Comfy-Org/Flux-2-Klein-4B",
+      "revision": "5b3abca5c0dc1ecd4eaf3340868d09063fc1c965",
+      "path": "split_files/text_encoders/qwen_3_4b_fp4_flux2.safetensors",
+      "bytes": 3848213998,
+      "sha256": "3eab03a77adb0ee5304a4e677d5c10ac22f9049c1d7c894adca4f8bb39206ca8"
+    },
+    {
+      "folder": "vae",
+      "repo": "Comfy-Org/Flux-2-Klein-4B",
+      "revision": "5b3abca5c0dc1ecd4eaf3340868d09063fc1c965",
+      "path": "split_files/vae/flux2-vae.safetensors",
+      "bytes": 336211292,
+      "sha256": "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3"
+    }
+  ]
+}

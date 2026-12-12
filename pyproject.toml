@@ -8,6 +8,7 @@ dependencies = [
   "pydantic>=2,<3",
   "pymupdf==1.27.2.3",
   "uvicorn==0.56.0",
+  "websockets>=16,<17",
 ]
 
 [dependency-groups]

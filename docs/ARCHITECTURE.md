@@ -27,7 +27,6 @@ Las regiones de edición se definen en la página visible. PyMuPDF elimina el te
 
 | Trabajo futuro | Contrato reutilizable |
 |---|---|
-| ComfyUI y modelos visuales | El futuro adaptador consumirá el raster y, si aplica, la región normalizada, y devolverá un derivado con procedencia. ComfyUI correrá como servicio aislado. |
 | DOCX | El manejo de bytes, UUID y artefactos es ajeno al formato. Cuando se incorpore DOCX, su adaptador tendrá operaciones propias de formato. El visor PDF podrá consumir una representación PDF generada localmente. |
 
 La geometría de texto e imágenes de PyMuPDF se expresa en puntos de página sin rotar. Las anotaciones del cliente usan `[x0, y0, x1, y1]` en escala 0–1 sobre la **página visible**. El exportador transforma esas regiones a coordenadas PDF.
@@ -47,3 +46,8 @@ La geometría de texto e imágenes de PyMuPDF se expresa en puntos de página si
 | `POST /api/restoration/jobs/{id}/export` | Descarga el PNG marcado si pasa las verificaciones y se confirma revisión y autorización. |
 
 Los checkpoints están fuera del repositorio y se comprueban antes de cargar. El contrato de raster y resultado deja el worker sustituible por otro adaptador local en una fase futura. [Detalle de restauración](RESTORATION.md)
+
+
+## Estudio IA
+
+`VisualService` gestiona imágenes PNG/JPEG, historial y resultados en `visual/` bajo la raíz de trabajo. `ComfyClient` conecta con la instancia independiente en `127.0.0.1:8188`. Envía workflows de nodos nativos versionados, escucha eventos de progreso por WebSocket y consulta estado, historial y resultado por HTTP. FastAPI valida los UUID, permite la cancelación dirigida y publica un PNG diferenciado de los derivados documentales. React accede a estos contratos desde el módulo Estudio IA. El editor PDF, OCR y restauración mantienen sus controles propios. [Instalación, endpoints y procedencia](VISUAL.md)

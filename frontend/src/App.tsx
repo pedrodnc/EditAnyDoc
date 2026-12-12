@@ -1,3 +1,4 @@
+import { VisualStudio } from './VisualStudio'
 import { RestorationPanel } from './RestorationPanel'
 import { useEffect, useRef, useState } from 'react'
 import type { Annotation, DocumentInfo, PageInfo, Rect } from './api'
@@ -62,6 +63,7 @@ function Inspector({ info, document, page, onBlock }: { info?: PageInfo; documen
 }
 
 export default function App() {
+  const [module, setModule] = useState<'documents' | 'visual'>('documents')
   const [document, setDocument] = useState<DocumentInfo>()
   const [draft, setDraft] = useState<Draft>()
   const [draftList, setDraftList] = useState<{id: string; name: string}[]>([])
@@ -263,8 +265,11 @@ export default function App() {
   return <div className="studio">
     <header className="app-header">
       <div className="brand"><div className="brand-mark" aria-hidden="true"><i /></div><h1>Local Document Studio</h1></div>
-      <div className="header-document">{document?.name ?? 'Espacio de trabajo'}</div>
-      <div className="header-actions">
+      <nav className="module-nav" aria-label="Módulos">
+        <button className="button" aria-pressed={module === 'documents'} onClick={() => setModule('documents')}>Documentos</button>
+        <button className="button" aria-pressed={module === 'visual'} onClick={() => setModule('visual')}>Estudio IA</button>
+      </nav>
+      <div className="header-actions" style={module === 'visual' ? { visibility: 'hidden' } : undefined}>
         {!!draftList.length && <select aria-label="Borradores locales" className="draft-picker" value={id ?? ''} disabled={!!busy}
           onChange={(event) => void reopen(event.target.value)}>
           <option value="" disabled>Borradores locales</option>
@@ -277,7 +282,7 @@ export default function App() {
         onChange={(event) => { void open(event.currentTarget.files?.[0]); event.currentTarget.value = '' }} />
     </header>
 
-    <main className="workspace">
+    <main className="workspace" hidden={module !== 'documents'}>
       <aside className="pages pane" aria-label="Navegación de páginas">
         <div className="side-heading"><h2>Páginas</h2>{document && <span>{document.pages}</span>}</div>
         {document ? <div className="page-list">
@@ -379,11 +384,13 @@ export default function App() {
       </aside>
     </main>
 
+    <VisualStudio visible={module === 'visual'} />
+    {module === 'visual' ? <footer className="status-bar"><span>Almacenamiento local</span></footer> :
     <footer className="status-bar">
-      <span>{document ? 'Original preservado' : 'Sin documento abierto'}</span>
+      <span title={document?.name}>{document ? document.name + ' · Original preservado' : 'Sin documento abierto'}</span>
       {error || saveError ? <span className="error" role="alert">{error || saveError}</span> : <span role="status">{busy || status}</span>}
       <span>{document ? sizeLabel(document.size) + ' · PDF' : 'Almacenamiento local'}</span>
-    </footer>
+    </footer>}
 
     <dialog ref={dialog} onClose={() => { previewVersion.current++; setPreviewOpen(false); setComparison(''); setPreviewBusy(false) }} onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close() }}>
       <div className="dialog-content">

@@ -16,15 +16,15 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from PIL import Image, ImageDraw, ImageOps, PngImagePlugin, UnidentifiedImageError
+from PIL import Image, ImageDraw, PngImagePlugin
 from pydantic import BaseModel, Field
 
+from .imaging import MAX_PIXELS, open_image
 from .ocr import ENGINE as OCR_ENGINE
 from .ocr import OCR_LOCK, OcrError, OcrService
 from .pdf import PdfError, render_page
 from .storage import MAX_PDF_BYTES, DocumentStore
 
-MAX_PIXELS = 24_000_000
 MAX_EDGE = 4096
 MAX_JOBS = 6
 ENGINES = {"opencv": "OpenCV · ajustes convencionales", "swinir": "SwinIR · artefactos JPEG"}
@@ -58,27 +58,6 @@ class Cancelled(Exception):
 
 class EngineError(ValueError):
     pass
-
-
-def open_image(path: Path) -> Image.Image:
-    try:
-        with Image.open(path, formats=["PNG", "JPEG"]) as image:
-            width, height = image.size
-            if (
-                width * height > MAX_PIXELS
-                or max(width, height) > 8192
-                or getattr(image, "n_frames", 1) != 1
-            ):
-                raise PdfError("La imagen debe ser estática, de hasta 24 MP y 8192 px por lado.")
-            normalized = ImageOps.exif_transpose(image)
-            if "A" in normalized.getbands() or "transparency" in normalized.info:
-                rgba = normalized.convert("RGBA")
-                background = Image.new("RGB", rgba.size, "white")
-                background.paste(rgba, mask=rgba.getchannel("A"))
-                return background
-            return normalized.convert("RGB")
-    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
-        raise PdfError("La imagen no es un PNG o JPEG válido.") from exc
 
 
 def pixel_budget(image: Image.Image, scale: int) -> None:

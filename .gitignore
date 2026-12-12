@@ -42,6 +42,8 @@ temp/
 *.tiff
 *.webp
 *.zip
+*.7z
+*.partial
 *.safetensors
 *.gguf
 *.onnx

@@ -60,3 +60,10 @@ La raíz de datos predeterminada es `%USERPROFILE%\AI\work\local-document-studio
 Instala el entorno opcional con `.\scripts\install-restoration.ps1` y conserva el OCR local de Fase 2 para verificar resultados. En **Restauración visual**, usa la página visible del PDF o selecciona un PNG/JPEG. Prueba los ajustes, compara ambas imágenes y revisa las diferencias OCR. Cuando coincidan las transcripciones y confirmes la revisión y el permiso, descarga un PNG marcado como copia restaurada derivada.
 
 [Instalación, modelos, límites y resultados de restauración](docs/RESTORATION.md)
+
+
+## Estudio IA
+
+Para generar diseños o editar imágenes propias y plantillas gráficas autorizadas, instala ComfyUI Portable con `.\scripts\install-comfyui.ps1` y arráncalo en Windows con `.\scripts\start-comfyui.ps1`. Desde **Estudio IA**, elige un workflow, escribe una instrucción y configura las dimensiones y la semilla. Puedes volver a un resultado en el historial, compararlo con la imagen importada y exportar un PNG con marca visible y metadatos de procedencia. Detén el motor con `.\scripts\stop-comfyui.ps1`.
+
+[Instalación, arquitectura, modelo y límites de Estudio IA](docs/VISUAL.md) · [Benchmark](docs/TESTING.md#estudio-ia-fase-4)

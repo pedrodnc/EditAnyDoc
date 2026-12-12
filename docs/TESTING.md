@@ -80,3 +80,48 @@ Con el servidor en loopback y `LDS_PLAYWRIGHT_MODULE` apuntando a playwright-cor
 node tests/browser_phase3.cjs
 node tests/browser_phase2.cjs
 ```
+
+## Estudio IA Fase 4
+
+Con ComfyUI Portable y Studio en marcha, ejecuta desde la raíz:
+
+```powershell
+uv run --locked python -m tests.measure_visual
+node tests/browser_phase4.cjs
+# Con ComfyUI detenido y Studio activo
+node tests/browser_phase4.cjs --offline
+```
+
+Para Chrome, usa `LDS_PLAYWRIGHT_MODULE` y `LDS_BROWSER_EVIDENCE` como en Fase 3. El benchmark escribe `metrics.json`, logs por trabajo, PNG y `comparativas.png` en `%USERPROFILE%\AI\work\local-document-studio-phase4-benchmark`. `--smoke` limita la ejecución a una generación y una edición de 512 px. Solo usa figuras creadas con Pillow y una fotografía sintética que el propio lote genera antes de degradarla. El lote inicial, con el proceso recién iniciado, se conserva en `local-document-studio-phase4-benchmark-first`.
+
+### Resultados reales en RTX 5060 Ti
+
+RTX 5060 Ti de 16 GB, driver 621.47, CUDA del wheel 13.0 y capacidad 12.0. ComfyUI ejecutó el transformer FP8, el codificador FP4 y el VAE en la ruta CUDA. Semilla de referencia 41027, Euler, cuatro pasos y CFG 1. Los picos muestreados son memoria global de la GPU por `nvidia-smi` en WDDM y conjunto de trabajo del proceso ComfyUI en RAM. La columna de ComfyUI incluye las cargas y decodificación ejecutadas en ese trabajo. El tiempo total añade comunicación, cola, escritura y sondeo.
+
+| Caso | ComfyUI (s) | Total (s) | VRAM pico (MiB) | RAM pico (MiB) |
+|---|---:|---:|---:|---:|
+| Cartel 512 × 512, primera carga | 27,26 | 27,83 | 15.624 | 6.617,4 |
+| Cartel 512 × 512, lote final | 5,90 | 6,67 | 15.680 | 6.277,5 |
+| Cartel 1024 × 1024 | 5,58 | 6,30 | 15.654 | 6.455,7 |
+| Cartel 1536 × 1536 | 8,06 | 8,84 | 15.771 | 6.454,5 |
+| Cambio de color 512 × 512 | 4,53 | 5,09 | 15.661 | 6.400,1 |
+| Cambio de estilo 1024 × 1024 | 8,87 | 9,66 | 15.733 | 6.344,1 |
+| Cambio de color 1536 × 1536 | 14,41 | 14,98 | 15.790 | 6.007,3 |
+| Paisaje sintético 1024 × 1024 | 5,58 | 6,27 | 15.565 | 5.725,1 |
+| Restauración creativa 1024 × 1024 | 12,15 | 12,75 | 15.857 | 6.095,7 |
+| Cancelación de un trabajo de 1536 × 1536 | 0,31 | 0,69 | 14.765 | 5.102,8 |
+| Nueva generación a 512 × 512 tras cancelar | 4,31 | 4,81 | 15.604 | 5.379,9 |
+
+El primer paso de muestreo llegó a los **25,45 s** en frío, incluyendo validación, carga y codificación de texto y primera iteración. El registro del sampler muestra unos 3 s para su propia inicialización y primer paso en esa ejecución. La prueba confirmó la cancelación en **0,44 s desde la solicitud**. La descarga de modelos vía `/free` dejó la GPU en 13.333 MiB frente a 15.121 MiB y el proceso en 2.671,3 MiB frente a 5.379,9 MiB. Para liberar el contexto completo, usa el script de parada. El lote final completó nueve trabajos y canceló uno, sin errores de memoria. Las pruebas automatizadas simulan un OOM y comprueban que se puede enviar otro trabajo. En el primer lote falló una edición al no encontrarse su entrada temporal. Se serializaron las lecturas y escrituras concurrentes del historial en Windows y el lote final repitió esa edición con éxito.
+
+Inspección de imágenes:
+
+- El cartel reprodujo «ATLAS LUNAR» y un único creciente en las tres resoluciones. La prueba usa un título breve.
+- El círculo pasó de turquesa a carmesí y se conservaron los tres cuadrados, el marco y la composición. El error medio absoluto RGB fuera de la zona del círculo fue de 6,403/255 a 512 px y 5,410/255 a 1536 px.
+- La tarea de estilo conservó la disposición del marco, círculo y tres cuadrados y los reinterpretó con textura de linograbado.
+- La edición fotográfica suavizó bloques JPEG visibles y conservó el encuadre general, pero reconstruyó detalles y empeoró el PSNR frente a la referencia sintética de 24,139 dB a 22,510 dB. Su uso queda en la edición creativa, separado del control de fidelidad de escaneados.
+
+
+### Verificación de la aplicación
+
+62 pruebas pytest, incluidas las 42 de Fase 3. Pasaron Ruff, la comprobación de formato, la instalación de ambos lockfiles, TypeScript y la compilación Vite. Chrome 159.0.8154.59 verificó generación y edición reales, comparación, PNG identificado, historial después de recargar, cancelación y lectura del PDF original con el mismo SHA-256. Con ComfyUI detenido, Chrome comprobó que Studio muestra su indisponibilidad y procesa PDFs. La regresión de Fase 3 repitió cancelación SwinIR, OCR, anotaciones, comparación y exportación conservadora. Los recorridos no registraron solicitudes HTTP externas de la página ni errores de JavaScript. Captura y ejemplo de descarga en `%USERPROFILE%\AI\work\local-document-studio-phase4-browser`.

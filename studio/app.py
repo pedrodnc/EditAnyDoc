@@ -12,6 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .comfy import ComfyError
 from .contracts import ExportRequest
 from .ocr import OcrError, OcrService
 from .pdf import PdfError, inspect_document, inspect_page, render_page
@@ -19,6 +20,8 @@ from .restoration import RestorationService
 from .restoration import routes as restoration_routes
 from .storage import MAX_PDF_BYTES, DocumentStore, pdf_name
 from .template import checked_copy
+from .visual import VisualService
+from .visual import routes as visual_routes
 
 
 def local_mutation(request: Request):
@@ -27,20 +30,23 @@ def local_mutation(request: Request):
         raise HTTPException(403, "Solicitud local no reconocida.")
 
 
-def create_app(work_dir: Path | None = None) -> FastAPI:
+def create_app(work_dir: Path | None = None, *, comfy_client=None, comfy_runtime=None) -> FastAPI:
     default = Path.home() / "AI" / "work" / "local-document-studio"
     store = DocumentStore(work_dir or Path(os.environ.get("LDS_WORK_DIR", default)))
 
     ocr = OcrService(store)
     restoration = RestorationService(store, ocr)
+    visual = VisualService(store, comfy_client, comfy_runtime)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         store.create_root()
+        visual.initialize()
         try:
             yield
         finally:
             await run_in_threadpool(restoration.close)
+            await run_in_threadpool(visual.close)
 
     app = FastAPI(title="Local Document Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
@@ -51,7 +57,8 @@ def create_app(work_dir: Path | None = None) -> FastAPI:
         if length and length.isdecimal():
             limit = (
                 MAX_PDF_BYTES
-                if request.url.path in {"/api/documents", "/api/restoration/images"}
+                if request.url.path
+                in {"/api/documents", "/api/restoration/images", "/api/visual/images"}
                 else 512 * 1024
             )
             if int(length) > limit:
@@ -78,7 +85,13 @@ def create_app(work_dir: Path | None = None) -> FastAPI:
     async def missing_file(_request: Request, _exc: FileNotFoundError):
         return JSONResponse({"detail": "El archivo solicitado no existe."}, 404)
 
+    @app.exception_handler(ComfyError)
+    async def comfy_error(_request: Request, exc: ComfyError):
+        status = {"source_changed": 409, "unavailable": 503}.get(exc.code, 502)
+        return JSONResponse({"detail": str(exc), "code": exc.code}, status)
+
     app.include_router(restoration_routes(restoration, local_mutation))
+    app.include_router(visual_routes(visual, local_mutation))
 
     @app.get("/api/health")
     def health():
