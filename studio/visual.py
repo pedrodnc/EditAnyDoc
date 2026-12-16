@@ -104,12 +104,14 @@ class VisualService:
         with self.disk_guard:
             return json.loads(self.metadata(self.folder("jobs", key)).read_text("utf-8"))
 
-    def latest(self, offset, limit):
+    def latest(self, offset, limit, *, include_document=False):
         directories = self.store._checked(self.root / "jobs").glob("*")
         records = []
         for directory in directories:
             try:
-                records.append(self.record(UUID(hex=directory.name)))
+                record = self.record(UUID(hex=directory.name))
+                if include_document or not record.get("document_area"):
+                    records.append(record)
             except (ValueError, FileNotFoundError):
                 continue
         records.sort(key=lambda job: job["created_at"], reverse=True)
@@ -228,7 +230,11 @@ class VisualService:
             raise
 
     def initialize(self):
-        active = [record for record in self.latest(0, None) if record["status"] in ACTIVE]
+        active = [
+            record
+            for record in self.latest(0, None, include_document=True)
+            if record["status"] in ACTIVE
+        ]
         with self.guard:
             if active:
                 for record in active[1:]:
@@ -238,7 +244,7 @@ class VisualService:
                     self.save(record)
                 self._launch(active[0], recovering=True)
 
-    def start(self, payload):
+    def start(self, payload, *, document_area=None):
         settings = payload.model_dump(mode="json", exclude={"authorized"})
         sources = [self.source(key)[1] for key in reference_ids(settings)]
         with self.guard:
@@ -282,6 +288,8 @@ class VisualService:
                 "created_at": datetime.now(UTC).isoformat(),
                 "comfyui_version": available["version"],
             }
+            if document_area is not None:
+                record["document_area"] = document_area
             if self.gpu:
                 self.gpu.reserve("comfyui")
             try:
@@ -537,6 +545,12 @@ def routes(service, mutation):
     router = APIRouter(prefix="/api/visual")
     write = [Depends(mutation)]
 
+    def public_job(key):
+        record = service.record(key)
+        if record.get("document_area"):
+            raise HTTPException(404, "El trabajo pertenece al editor de documentos.")
+        return record
+
     @router.get("/status")
     def status():
         return service.availability()
@@ -578,19 +592,22 @@ def routes(service, mutation):
 
     @router.get("/jobs/{key}")
     def details(key: UUID):
-        return service.record(key)
+        return public_job(key)
 
     @router.delete("/jobs/{key}", dependencies=write)
     def cancel(key: UUID):
+        public_job(key)
         return service.cancel(key)
 
     @router.get("/jobs/{key}/result")
     def result(key: UUID):
+        public_job(key)
         _, data = service.result(key)
         return Response(data, media_type="image/png")
 
     @router.post("/jobs/{key}/export", dependencies=write)
     def export(key: UUID):
+        public_job(key)
         data = service.export(key)
         if service.artifacts:
             record = service.record(key)

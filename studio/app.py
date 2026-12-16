@@ -18,7 +18,10 @@ from .artifacts import routes as artifact_routes
 from .comfy import ComfyError
 from .config import ROOT, load_settings
 from .contracts import ExportRequest
+from .document_ai import AreaAiRequest, DocumentAI
 from .export_policy import download_name
+from .fonts import font_catalog
+from .localized import Preview, preview
 from .ocr import OCR_LOCK, OcrError, OcrService
 from .pdf import PdfError, inspect_document, inspect_page, render_page
 from .resources import GpuCoordinator, managed_listener
@@ -69,6 +72,7 @@ def create_app(
         artifacts=artifacts,
         settings=settings,
     )
+    document_ai = DocumentAI(store, ocr, visual)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -136,6 +140,10 @@ def create_app(
     app.include_router(visual_routes(visual, local_mutation))
 
     app.include_router(artifact_routes(artifacts, restoration, local_mutation))
+
+    @app.get("/api/document-fonts")
+    def document_fonts():
+        return font_catalog()
 
     @app.get("/api/resources")
     def resources():
@@ -256,6 +264,45 @@ def create_app(
         path, record = ocr_source(doc_id, export_id)
         return ocr.process(path, record, number, language)
 
+    @app.post(
+        "/api/documents/{doc_id}/pages/{number}/localized", dependencies=[Depends(local_mutation)]
+    )
+    def localized(doc_id: UUID, number: int, draft: Preview):
+        path, record = ocr_source(doc_id, None)
+        if not 1 <= number <= record["pages"]:
+            raise IndexError(number)
+        return preview(ocr, path, record, number, draft, document_ai.background)
+
+    @app.post(
+        "/api/documents/{doc_id}/pages/{number}/area-ai",
+        status_code=202,
+        dependencies=[Depends(local_mutation)],
+    )
+    def start_area_ai(doc_id: UUID, number: int, payload: AreaAiRequest):
+        path, record = ocr_source(doc_id, None)
+        if not 1 <= number <= record["pages"]:
+            raise IndexError(number)
+        if managed and settings and settings.comfy_on_demand and not visual.client.managed():
+            start_comfyui()
+        return document_ai.start(path, record, number, payload)
+
+    @app.get("/api/documents/{doc_id}/pages/{number}/area-ai/{key}")
+    def area_ai_status(doc_id: UUID, number: int, key: UUID):
+        return document_ai.status(document_ai.record(key, doc_id, number))
+
+    @app.delete(
+        "/api/documents/{doc_id}/pages/{number}/area-ai/{key}",
+        dependencies=[Depends(local_mutation)],
+    )
+    def cancel_area_ai(doc_id: UUID, number: int, key: UUID):
+        document_ai.record(key, doc_id, number)
+        return document_ai.status(visual.cancel(key))
+
+    @app.get("/api/documents/{doc_id}/pages/{number}/area-ai/{key}/{version}")
+    def area_ai_image(doc_id: UUID, number: int, key: UUID, version: Literal["before", "after"]):
+        record = document_ai.record(key, doc_id, number)
+        return Response(document_ai.image(record, version), media_type="image/png")
+
     @app.get("/api/documents/{doc_id}/pages/{number}/ocr")
     def cached_ocr(
         doc_id: UUID, number: int, language: Literal["es", "en"], export_id: UUID | None = None
@@ -265,12 +312,27 @@ def create_app(
             raise IndexError(number)
         return ocr.cached(path, record["sha256"], number, language)
 
+    @app.get("/api/artifacts/image/{image_id}")
+    def image_details(image_id: UUID):
+        _, record = artifacts.source("image", image_id)
+        return record
+
+    @app.get("/api/artifacts/image/{image_id}/ocr")
+    @app.post("/api/artifacts/image/{image_id}/ocr", dependencies=[Depends(local_mutation)])
+    def image_ocr(request: Request, image_id: UUID, language: Literal["es", "en"]):
+        path, record = artifacts.source("image", image_id)
+        if request.method == "POST":
+            return ocr.process(path, record | {"pages": 1}, 1, language, image=True)
+        return ocr.cached(path, record["sha256"], 1, language)
+
     def verify_request(doc_id: UUID, payload: ExportRequest):
         original, record = store.document(doc_id)
         if any(
             operation.page > record["pages"] for operation in payload.annotations + payload.blocks
         ):
             raise HTTPException(422, "Una operación referencia una página inexistente.")
+        if any(not 1 <= number <= record["pages"] for number in payload.direct_text):
+            raise HTTPException(422, "Una edición directa referencia una página inexistente.")
         if not store.matches_original(original, record):
             raise HTTPException(409, "El archivo original cambió desde su importación.")
         return original, record
@@ -279,9 +341,22 @@ def create_app(
         "/api/documents/{doc_id}/pages/{number}/working-preview",
         dependencies=[Depends(local_mutation)],
     )
-    def working_preview(doc_id: UUID, number: int, payload: ExportRequest):
+    def working_preview(
+        doc_id: UUID,
+        number: int,
+        payload: ExportRequest,
+        scope: Literal["page", "document"] = "document",
+    ):
         original, record = verify_request(doc_id, payload)
-        _, preview = checked_copy(original, payload, number, sha256=record["sha256"])
+        _, preview = checked_copy(
+            original,
+            payload,
+            number,
+            sha256=record["sha256"],
+            page_only=scope == "page",
+            ocr=ocr,
+            area_background=document_ai.background,
+        )
         if not store.matches_original(original, record):
             raise HTTPException(409, "El archivo original cambió desde su importación.")
         return Response(preview, media_type="image/png")
@@ -291,7 +366,13 @@ def create_app(
     )
     def export_document(doc_id: UUID, payload: ExportRequest):
         original, record = verify_request(doc_id, payload)
-        data, _ = checked_copy(original, payload, sha256=record["sha256"])
+        data, _ = checked_copy(
+            original,
+            payload,
+            sha256=record["sha256"],
+            ocr=ocr,
+            area_background=document_ai.background,
+        )
         if not store.matches_original(original, record):
             raise HTTPException(409, "El archivo original cambió desde su importación.")
         export_id = uuid4()

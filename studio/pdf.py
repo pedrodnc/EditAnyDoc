@@ -61,7 +61,18 @@ def image_coverage(page, images) -> float:
 
 def page_kind(page, text: bool, images) -> DocumentKind:
     if image_coverage(page, images) >= 0.60:
-        return "mixed" if text else "scanned"
+        if not text:
+            return "scanned"
+        spans = [
+            span
+            for span in page.get_texttrace()
+            if any(
+                0 <= char[0] <= 0x10FFFF and not chr(char[0]).isspace() for char in span["chars"]
+            )
+        ]
+        if spans and all(span["type"] == 3 or span["opacity"] <= 0 for span in spans):
+            return "ocr_layer"
+        return "mixed"
     return "native" if text else "unknown"
 
 
@@ -80,6 +91,13 @@ def inspect_document(path: Path) -> dict:
             "metadata": meta,
             "signature_flags": max(0, doc.get_sigflags()),
         }
+
+
+def hidden_text(line) -> bool:
+    return any(
+        span["text"].strip() and (not span["alpha"] or not span["char_flags"] & 24)
+        for span in line["spans"]
+    )
 
 
 def inspect_page(path: Path, number: int) -> dict:
@@ -109,6 +127,17 @@ def inspect_page(path: Path, number: int) -> dict:
                     ),
                     "text": content,
                     "lines": len(lines),
+                    "contains_hidden": any(hidden_text(line) for line in lines),
+                    "text_lines": [
+                        {
+                            "rect": normalized_box(
+                                page, pymupdf.Rect(line["bbox"]) * page.rotation_matrix
+                            ),
+                            "text": "".join(span["text"] for span in line["spans"]),
+                            "contains_hidden": hidden_text(line),
+                        }
+                        for line in lines
+                    ],
                     "typography": [
                         {"font": face, "size": size, "color": color} for face, size, color in styles
                     ],
@@ -136,12 +165,51 @@ def inspect_page(path: Path, number: int) -> dict:
 
 def render_page(path: Path, number: int, width: int, max_height: int = 2200) -> PageRaster:
     with open_pdf(path) as doc:
+        return page_raster(on_page(doc, number), width, max_height)
+
+
+def page_raster(page, width, max_height, angle=0):
+    bounds = page.rect * pymupdf.Matrix(angle)
+    if bounds.is_empty or bounds.is_infinite:
+        raise PdfError("La página tiene dimensiones inválidas.")
+    scale = min(width / bounds.width, max_height / bounds.height)
+    pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale).prerotate(angle), alpha=False)
+    return PageRaster(pix.tobytes("png"), pix.width, pix.height)
+
+
+def upright_raster(page, scale, angle=None, *, annots=True):
+    """Render the visible crop in reading orientation at an exact scale."""
+    angle = page.rotation if angle is None else angle
+    bounds = page.rect * pymupdf.Matrix(-angle)
+    if bounds.is_empty or bounds.is_infinite or not 0 < scale < 16:
+        raise PdfError("La página tiene dimensiones inválidas.")
+    matrix = pymupdf.Matrix(scale, scale)
+    if angle:
+        matrix = matrix.prerotate(-angle)
+    pix = page.get_pixmap(matrix=matrix, alpha=False, annots=annots)
+    return PageRaster(pix.tobytes("png"), pix.width, pix.height)
+
+
+def ocr_page_metadata(page):
+    width, height = (page.rect * page.derotation_matrix).br
+    rectangles = [link["from"] * page.derotation_matrix for link in page.get_links()]
+    rectangles.extend(item.rect for item in page.annots() or ())
+    rectangles.extend(item.rect for item in page.widgets() or ())
+    return [
+        [
+            max(0, min(1, value / extent))
+            for value, extent in zip(rect, (width, height) * 2, strict=True)
+        ]
+        for rect in rectangles
+        if not rect.is_empty
+    ]
+
+
+def ocr_page(path, number, *, render=True):
+    with open_pdf(path) as doc:
         page = on_page(doc, number)
-        if page.rect.is_empty or page.rect.is_infinite:
-            raise PdfError("La página tiene dimensiones inválidas.")
-        scale = min(width / page.rect.width, max_height / page.rect.height)
-        pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
-        return PageRaster(pix.tobytes("png"), pix.width, pix.height)
+        raster = page_raster(page, 1600, 2200, -page.rotation) if render else None
+        return raster, page.rotation, ocr_page_metadata(page)
 
 
 def display_box(page, rect):
