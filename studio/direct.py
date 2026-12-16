@@ -894,18 +894,56 @@ def delta(before: Image.Image, after: Image.Image):
 
 
 def outside_text(page, rects):
-    """Extracted text of the blocks that do not touch any edited rectangle."""
-    blocks = page.get_text("dict")["blocks"]
+    """Characters, with their origin, whose boxes touch no edited rectangle.
+
+    Compare characters rather than blocks: MuPDF regroups lines into blocks once
+    an edited row leaves a paragraph, so the rows around it would appear or vanish
+    as whole blocks although the copy kept them. Whitespace is skipped because
+    extraction synthesises it from gaps.
+    """
     kept = []
-    for block in blocks:
-        box = pymupdf.Rect(block["bbox"])
-        if any(box.intersects(rect) for rect in rects):
-            continue
+    for block in page.get_text("rawdict")["blocks"]:
         for line in block.get("lines", ()):
-            text = "".join(span["text"] for span in line["spans"])
-            if text.strip():
-                kept.append(" ".join(text.split()))
-    return " ".join(kept)
+            for span in line["spans"]:
+                for char in span["chars"]:
+                    if char["c"].isspace():
+                        continue
+                    box = pymupdf.Rect(char["bbox"])
+                    if any(box.intersects(rect) for rect in rects):
+                        continue
+                    kept.append((char["c"], *char["origin"]))
+    return kept
+
+
+def same_outside_text(before, after, tolerance=0.25):
+    """Whether both pages keep the same characters at the same origins.
+
+    Rewriting content streams may round text matrices, so origins match within
+    a quarter point.
+    """
+    if len(before) != len(after):
+        return False
+    pending = {}
+    for char, x, y in after:
+        pending.setdefault((char, round(x), round(y)), []).append((x, y))
+    for char, x, y in before:
+        match = None
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                found = pending.get((char, round(x) + dx, round(y) + dy), [])
+                for index, (other_x, other_y) in enumerate(found):
+                    if abs(other_x - x) <= tolerance and abs(other_y - y) <= tolerance:
+                        match = found, index
+                        break
+                if match:
+                    break
+            if match:
+                break
+        if match is None:
+            return False
+        found, index = match
+        found.pop(index)
+    return True
 
 
 def has_only_composed_image(page, composite):
@@ -1040,7 +1078,7 @@ def verify_page(before, after, patch: Patch):
                 for addition in patch.additions
             ]
         )
-        if outside_text(before, excluded) != outside_text(after, excluded):
+        if not same_outside_text(outside_text(before, excluded), outside_text(after, excluded)):
             raise PdfError(
                 f"La copia alteró el texto ajeno a la intervención en la página {patch.number}."
             )
