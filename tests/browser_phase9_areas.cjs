@@ -1,0 +1,261 @@
+const assert = require('node:assert/strict')
+const { execFileSync } = require('node:child_process')
+const { createHash } = require('node:crypto')
+const path = require('node:path')
+const { chromium } = require(process.env.LDS_PLAYWRIGHT_MODULE || 'playwright-core')
+
+const repo = path.resolve(__dirname, '..')
+const python = path.join(repo, '.venv', 'Scripts', 'python.exe')
+const origin = process.env.LDS_URL || 'http://127.0.0.1:5173'
+const stencil = process.argv.includes('--stencil')
+const fixture = stencil ? 'stencil_pdf' : 'scan_pdf'
+const original = execFileSync(python, ['-c', [
+  'import sys', `from tests.fixtures_phase9c import ${fixture}`, `sys.stdout.buffer.write(${fixture}())`,
+].join('; ')], { cwd: repo })
+const digest = data => createHash('sha256').update(data).digest('hex')
+
+async function check() {
+  const browser = await chromium.launch({ channel: 'chrome' })
+  try {
+    const context = await browser.newContext({ baseURL: origin, viewport: { width: 1500, height: 1100 } })
+    const page = await context.newPage()
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    await context.route(/^https?:/, route => {
+      assert.equal(new URL(route.request().url()).origin, origin)
+      return route.continue()
+    })
+    const response = suffix => page.waitForResponse(r =>
+      r.url().includes(suffix) && r.request().method() === 'POST', { timeout: 90000 })
+    const button = name => page.getByRole('button', { name, exact: true })
+    const paper = page.locator('.paper[data-rendered=true]')
+    await page.goto(origin)
+    const imported = response('/api/documents')
+    await page.getByLabel('Archivo PDF').setInputFiles({
+      name: 'zonas-sinteticas.pdf', mimeType: 'application/pdf', buffer: original,
+    })
+    assert.equal((await imported).status(), 201)
+    await paper.waitFor()
+    await button('Editar en la página').click()
+    const ocr = response('/ocr?')
+    await button('Reconocer texto').click()
+    const recognition = await ocr
+    assert.equal(recognition.status(), 200)
+    const { layout, regions } = await recognition.json()
+    const record = new URL(recognition.url()).pathname.split('/')[3]
+    const initial = await context.request.get('/api/documents/' + record + '/original')
+    assert.equal(digest(await initial.body()), digest(original))
+    const phrase = 'Inicio tramo'
+    assert.ok(regions.some(line => line.text.startsWith(phrase)))
+    for (let i = 0; i < 4; i++) await button('Ampliar zoom').click()
+    await page.getByRole('button', { name: /Actual 200%/ }).waitFor()
+    await button('Marcar zona').hover()
+    const hint = page.getByRole('tooltip').filter({ hasText: 'Delimita el área' })
+    await hint.waitFor()
+    const hintBox = await hint.boundingBox()
+    const viewport = page.viewportSize()
+    const surface = await page.locator('.surface').boundingBox()
+    assert.ok(hintBox.y >= surface.y + surface.height && hintBox.y + hintBox.height <= viewport.height)
+    await page.keyboard.press('Escape')
+    assert.equal(await page.getByRole('tooltip').count(), 0)
+    await button('Buscar texto').focus()
+    await page.keyboard.press('Tab')
+    await page.getByRole('tooltip').filter({ hasText: 'Delimita el área' }).waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: /Actual 200%/ }).click()
+    await button('Marcar zona').click()
+    await button('Cancelar marcado').click()
+    await button('Marcar zona').waitFor()
+    const region = layout.lines[regions.findIndex(line => line.text.startsWith(phrase))].rect
+    await button('Marcar zona').click()
+    const markedPaper = await paper.boundingBox()
+    const neighbour = layout.lines[regions.findIndex(line => line.text.includes('Muestra'))].rect
+    await page.mouse.move(markedPaper.x + markedPaper.width * (region[0] - 0.01),
+      markedPaper.y + markedPaper.height * (region[1] - 0.01))
+    await page.mouse.down()
+    await page.mouse.move(markedPaper.x + markedPaper.width * (region[2] + 0.01),
+      markedPaper.y + markedPaper.height * ((neighbour[1] + neighbour[3]) / 2), { steps: 4 })
+    await page.mouse.up()
+    const target = page.locator('.scan-target')
+    await target.waitFor()
+    const initialHeight = (await target.boundingBox()).height
+    await button('Ajustar a líneas completas').click()
+    assert.ok((await target.boundingBox()).height < initialHeight)
+    assert.ok(await button('Ajustar a líneas completas').isVisible())
+    assert.ok(await button('Ajustar a líneas completas').isDisabled())
+    await page.getByText('La zona ya contiene solo líneas completas.').waitFor()
+    const drawn = await target.getAttribute('style')
+    await button('Confirmar zona').click()
+    await page.getByText('Zona confirmada', { exact: true }).waitFor()
+    assert.equal(await target.getAttribute('style'), drawn)
+    await page.keyboard.press('Escape')
+    await target.waitFor({ state: 'hidden' })
+    await button('Seleccionar línea OCR').click()
+    const inspectionBox = await paper.boundingBox()
+    await page.mouse.click(inspectionBox.x + inspectionBox.width * (region[0] + region[2]) / 2,
+      inspectionBox.y + inspectionBox.height * (region[1] + region[3]) / 2)
+    await target.waitFor()
+    await page.getByText(/Línea OCR .*Inicio tramo/).waitFor()
+    assert.equal(await button('Borrar').count(), 0)
+    const transcript = page.getByLabel(/^Transcripción de la línea /)
+    assert.match(await transcript.inputValue(), /Inicio tramo/)
+    const correction = 'Lectura revisada de prueba'
+    await transcript.fill(correction)
+    await button('Guardar corrección OCR').click()
+    await page.getByText(/Corrección guardada/).waitFor()
+    const txtDownload = page.waitForEvent('download')
+    await button('Descargar TXT').click()
+    const txt = await require('node:fs/promises').readFile(await (await txtDownload).path(), 'utf8')
+    assert.ok(txt.includes(correction))
+    await button('Deshacer').click()
+    await page.waitForFunction(() => document.querySelector('.scan-editor textarea')?.value.startsWith('Inicio tramo'))
+    await button('Rehacer').click()
+    await page.getByText(/Corrección guardada/).waitFor()
+    await button('Salir de revisión de línea').click()
+    await target.waitFor({ state: 'hidden' })
+    await button('Seleccionar párrafo').click()
+    const box = await paper.boundingBox()
+    await page.mouse.click(box.x + box.width * ((region[0] + region[2]) / 2),
+      box.y + box.height * ((region[1] + region[3]) / 2))
+    await page.getByText('1 párrafo seleccionado', { exact: true }).waitFor()
+    await button('Borrar').click()
+    await button('Ver original').waitFor()
+    await button('Deshacer').click()
+    await button('Ver original').waitFor({ state: 'hidden' })
+    await button('Buscar texto').click()
+    await page.getByLabel('Frase exacta en esta página').fill(phrase)
+    await button('Buscar').click()
+    await page.getByRole('button', { name: /Coincidencia 1 · pág. 1/ }).click()
+    await button('Seleccionar párrafo').click()
+    await button('Reemplazar').click()
+    const text = page.getByLabel('Texto de reemplazo')
+    await text.fill('Texto que desborda '.repeat(16))
+    const selected = await page.locator('.scan-target').getAttribute('style')
+    await button('Cómo editar').click()
+    await page.getByRole('dialog', { name: 'Cómo editar' }).waitFor()
+    await button('Cerrar guía').click()
+    assert.equal(await page.locator('.scan-target').getAttribute('style'), selected)
+    assert.match(await text.inputValue(), /Texto que desborda/)
+    assert.equal(await button('Exportar copia').isDisabled(), true)
+    await button('Previsualizar cambio').click()
+    await page.getByRole('alert').getByText(/El texto no cabe/).waitFor()
+    assert.equal(await button('Aplicar cambio').isDisabled(), true)
+    await text.fill('Árbol azul — 12,34 €.')
+    await button('Aplicar cambio').click()
+    await page.getByRole('button', { name: 'Deshacer', exact: true }).waitFor()
+    assert.equal(await button('Deshacer').isEnabled(), true)
+    const layer = page.locator('.direct-text-layer')
+    await page.locator('.direct-text-layer[data-patch=true]').waitFor()
+    const canvasDigest = async () => digest(await layer.locator('canvas').evaluate(canvas => canvas.toDataURL()))
+    const originalStylePixels = await canvasDigest()
+    await page.mouse.click(box.x + box.width * ((region[0] + region[2]) / 2),
+      box.y + box.height * ((region[1] + region[3]) / 2))
+    await button('Ajustar edición').click()
+    await page.locator('.scan-editor summary').filter({ hasText: 'Avanzado' }).click()
+    const sample = regions.findIndex(line => line.text.includes('Muestra'))
+    assert.ok(sample >= 0)
+    await page.locator('.scan-editor').getByLabel('Muestra de estilo').selectOption(String(sample))
+    const size = page.locator('.scan-editor').getByLabel('Tamaño (pt)')
+    await size.fill('12')
+    await size.press('Tab')
+    const localized = '**/localized'
+    let styleRequests = 0
+    const guardStyle = route => {
+      const { areas } = route.request().postDataJSON()
+      if (areas?.[0]?.sample === sample && ++styleRequests > 1) {
+        return route.fulfill({ status: 503, json: { detail: 'Vista ya validada.' } })
+      }
+      return route.continue()
+    }
+    await page.route(localized, guardStyle)
+    const stylePreview = response('/localized')
+    await button('Previsualizar cambio').click()
+    assert.equal((await stylePreview).status(), 200)
+    const applyStyle = button('Aplicar cambio')
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(button =>
+      button.textContent === 'Aplicar cambio' && !button.disabled))
+    const styledPixels = await canvasDigest()
+    assert.notEqual(styledPixels, originalStylePixels)
+    await applyStyle.click()
+    await text.waitFor({ state: 'hidden' })
+    assert.equal(await layer.getAttribute('data-patch'), 'true')
+    assert.equal(await canvasDigest(), styledPixels)
+    await page.waitForFunction(({ record, sample }) =>
+      JSON.parse(localStorage.getItem('lds.drafts.v1.' + record)).current.directText[1].areas[0].sample === sample,
+    { record, sample })
+    await button('Añadir texto').click()
+    await page.getByText(/Haz clic en un espacio libre y escribe/).waitFor()
+    const addingBox = await paper.boundingBox()
+    await page.mouse.click(addingBox.x + addingBox.width * 0.13, addingBox.y + addingBox.height * 0.6)
+    const addition = page.getByLabel('Texto nuevo')
+    assert.ok(await addition.evaluate(el => el === document.activeElement))
+    await addition.fill('Texto de prueba que se cancela.')
+    await button('Cancelar').click()
+    await addition.waitFor({ state: 'hidden' })
+    const previewRoute = /\/working-preview(?:\?.*)?$/
+    const rejectPreview = route => route.fulfill({ status: 503, json: { detail: 'Vista de prueba no disponible.' } })
+    await page.route(previewRoute, rejectPreview)
+    await button('Previsualizar').click()
+    const previewDialog = page.getByRole('dialog').filter({ has: button('Cerrar') })
+    await previewDialog.getByRole('alert').getByText(/Vista de prueba no disponible/).waitFor()
+    assert.equal(await previewDialog.getByRole('img').count(), 0)
+    await button('Cerrar').click()
+    await page.unroute(previewRoute, rejectPreview)
+
+    const preview = response('/working-preview')
+    await button('Previsualizar').click()
+    const previewResponse = await preview
+    assert.equal(previewResponse.status(), 200)
+    assert.equal(previewResponse.request().postDataJSON().direct_text[1].areas[0].sample, sample)
+    assert.equal(new URL(previewResponse.url()).searchParams.get('scope'), 'page')
+    const workingImage = previewDialog.getByRole('img', { name: 'Copia de trabajo de la página' })
+    await workingImage.waitFor()
+    const originalImage = await previewDialog.getByRole('img', { name: 'Vista previa de la página 1' }).getAttribute('src')
+    const originalPixels = await (await context.request.get(originalImage)).body()
+    const workingDigest = digest(await previewResponse.body())
+    assert.notEqual(workingDigest, digest(originalPixels))
+    await button('Cerrar').click()
+    assert.equal(styleRequests, 1)
+    await page.unroute(localized, guardStyle)
+    await page.reload()
+    await paper.waitFor()
+    await page.getByText('Revisión guardada en el borrador.').waitFor()
+    await button('Ver original').waitFor()
+    await page.locator('.direct-text-layer[data-patch=true]').waitFor()
+    assert.equal(await canvasDigest(), styledPixels)
+    await button('Exportar copia').click()
+    if (stencil) await page.getByText(/máscaras del original/).waitFor()
+    const request = response('/exports')
+    const downloadEvent = page.waitForEvent('download')
+    await button('Descargar copia').click()
+    const result = await request
+    assert.equal(result.status(), 201)
+    assert.equal(result.request().postDataJSON().direct_text[1].areas[0].sample, sample)
+    const download = await downloadEvent
+    assert.equal(await download.failure(), null)
+    const bytes = await require('node:fs/promises').readFile(await download.path())
+    const reopenedImage = execFileSync(python, ['-c', [
+      'import sys, pymupdf', 'page = pymupdf.open(stream=sys.stdin.buffer.read())[0]',
+      'scale = min(1200 / page.rect.width, 1600 / page.rect.height)',
+      'sys.stdout.buffer.write(page.get_pixmap(matrix=pymupdf.Matrix(scale, scale)).tobytes("png"))',
+    ].join('; ')], { cwd: repo, input: bytes })
+    assert.equal(digest(reopenedImage), workingDigest)
+    const textOutput = execFileSync(python, ['-c',
+      'import sys, pymupdf; sys.stdout.buffer.write(pymupdf.open(stream=sys.stdin.buffer.read())[0].get_text().encode())',
+    ], { cwd: repo, input: bytes }).toString('utf8')
+    assert.match(textOutput, /Árbol azul — 12,34 €\./)
+    assert.doesNotMatch(textOutput, /tramo central/)
+    assert.ok(!textOutput.includes(correction))
+    const [x0, y0, x1, y1] = layout.lines[regions.findIndex(line => line.text.startsWith(phrase))].rect
+    assert.ok(x1 > x0 && y1 > y0)
+    await page.getByLabel('Archivo PDF').setInputFiles({
+      name: 'zonas-sinteticas-reabierta.pdf', mimeType: 'application/pdf', buffer: bytes,
+    })
+    await paper.waitFor()
+    assert.equal(digest(await (await context.request.get('/api/documents/' + record + '/original')).body()), digest(original))
+    assert.deepEqual(errors, [])
+    console.log('Chrome', browser.version(), 'zona sintética con exceso, corrección, exportación y reapertura')
+  } finally { await browser.close() }
+}
+
+check().catch(error => { console.error(error); process.exitCode = 1 })
