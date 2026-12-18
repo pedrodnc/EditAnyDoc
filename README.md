@@ -1,8 +1,38 @@
-# Local Document Studio
+# EditAnyDoc · Local Document Studio
 
-El código de EditAnyDoc se ofrece bajo GNU AGPL v3.0 (`AGPL-3.0-only`). Las dependencias y los recursos de terceros conservan sus propias licencias. [Licencia](LICENSE)
+> **En desarrollo.** Todavía no hay una versión descargable ni un instalador. Para probarlo hay que preparar el entorno desde el código, tal como se describe en [Arranque en Windows](#arranque-en-windows).
+>
+> *Local-first editor for scanned and native PDFs: select text on the page, retype it and export an independent copy, with CPU OCR and no cloud services. Work in progress; no standalone download yet.*
 
-Editor local para procesar, componer y revisar texto de documentos propios. Permite editar plantillas PDF, reconocer y revisar la transcripción de escaneados e imágenes e inspeccionar y editar fragmentos simples de DOCX. El visor documental abre por defecto. Studio preserva el original y valida las copias PDF antes de exportarlas. Restauración visual y Estudio IA tienen módulos propios.
+EditAnyDoc permite **editar el texto visible de un PDF escaneado como si fuera un documento de texto**. El usuario reconoce la página, selecciona un fragmento sobre la propia imagen, lo reescribe, lo borra o inserta texto nuevo. El editor reconstruye el fondo, imita la tipografía y la maquetación de la zona y exporta una copia PDF independiente. También trabaja con PDF nativos y mixtos, transcripciones OCR, imágenes y fragmentos sencillos de DOCX.
+
+Todo se procesa en el equipo. El servicio escucha solo en `127.0.0.1`, el OCR corre en CPU y los documentos no salen de la máquina. El original no se modifica: cada exportación es un archivo nuevo y se comprueba que el SHA-256 del original no cambia.
+
+El código se ofrece bajo GNU AGPL v3.0 (`AGPL-3.0-only`). Las dependencias y los recursos de terceros conservan sus propias licencias. [Licencia](LICENSE)
+
+## Cómo funciona la edición local
+
+1. **Abrir.** El PDF se importa en una carpeta de trabajo local identificada por UUID. El original queda intacto.
+2. **Reconocer.** PaddleOCR en CPU detecta líneas, palabras y su geometría. El resultado se guarda con el documento.
+3. **Seleccionar y editar.** Se selecciona el texto sobre la página, o una zona libre, y se escribe la versión nueva. Hay deshacer, rehacer y ajuste manual de fuente, tamaño, interlineado y posición.
+4. **Previsualizar.** El servicio compone la página con PyMuPDF: retira el texto antiguo, recupera el fondo y dibuja el nuevo con un estilo estimado a partir de la propia página o de una muestra elegida.
+5. **Aplicar y exportar.** Los cambios se acumulan en un borrador que se recupera al volver a abrir el editor. La exportación verifica la copia completa, incluido que el texto fuera de las zonas editadas no cambie, antes de entregarla.
+
+La arquitectura es un servicio FastAPI con PyMuPDF y un worker OCR aislado, y una interfaz React con PDF.js. [Arquitectura](docs/ARCHITECTURE.md) · [Decisiones](docs/DECISIONS.md)
+
+## Estado
+
+| Área | Estado |
+|---|---|
+| Selección, sustitución, borrado e inserción sobre escaneos (fases 9A–9C) | Implementado y verificado con escaneos sintéticos, en las dos rutas de composición, con giro, recorte y copias reabiertas |
+| Integración final y matriz de aceptación (9D) | En curso. El recorrido guiado está verificado; la matriz general sigue pendiente |
+| Consolidación de pruebas y CI (9.4) | Pendiente |
+| Ventana de escritorio para Windows | Prototipo probado localmente: abre el editor en una ventana propia y arranca el servicio en loopback. Aún depende de Python, del OCR y del código fuente instalados en el equipo, así que **no hay descarga autónoma** |
+| DOCX avanzado, rendimiento y versión estable (fases 10–12) | Pendiente |
+
+**Qué se prueba.** Una suite de pytest en CPU con PDF sintéticos generados en memoria; regresiones en Chrome real con Playwright, que exportan, descargan y reabren la copia y comparan píxeles, líneas base y SHA-256 del original; y pruebas separadas con los motores OCR reales. Las pruebas no usan documentos reales ni GPU. [Pruebas](docs/TESTING.md) · [Seguimiento de la fase 9](docs/PHASE9_PROGRESS.md) · [Hoja de ruta](ROADMAP.md)
+
+**Límites conocidos.** La fidelidad depende de la calidad del escaneo y de que exista una fuente local parecida a la original. Las pérdidas detectadas se documentan en el seguimiento de la fase 9. Los módulos de restauración visual y Estudio IA son opcionales y requieren motores y modelos que se instalan aparte.
 
 ## Arranque en Windows
 
