@@ -1,6 +1,6 @@
 # Fase 7 · Modelos para edición visual local
 
-Investigación del 12 de diciembre de 2026. Destino Windows 11, Ryzen 7 5800X, 32 GiB de RAM y RTX 5060 Ti de 16 GiB (Blackwell, capacidad CUDA 12.0). La referencia local de Fase 6 es `476bd1d`, sobre `57a2796`. La suite original pasó sus 98 pruebas.
+Investigación del 12 de diciembre de 2026. Destino Windows 11, Ryzen 7 5800X, 32 GiB de RAM y RTX 5060 Ti de 16 GiB (Blackwell, capacidad CUDA 12.0). La referencia local de Fase 6 es `b123e60`, sobre `c2bb98c`. La suite original pasó sus 98 pruebas.
 
 ## Recursos y método
 
@@ -140,7 +140,7 @@ Pasaron **105 pruebas pytest**, incluidas las 98 de partida. La suite cubre vali
 
 Chrome **159.0.8154.59** en producción con FastAPI real verificó el selector, los límites de referencias, los tres modelos, la comparación de resultados, la cancelación de Qwen en ejecución y la recuperación con FLUX. El PNG de FLUX se repitió byte a byte con la misma imagen, instrucción y semilla. Con ComfyUI detenido se verificaron el inventario local y la integridad del PDF sintético. En desarrollo con Vite y FastAPI se repitieron los recorridos de PDF, OCR, DOCX, imágenes, composición y exportaciones. Las pruebas de navegador vigilaron errores de página y solicitudes fuera del origen.
 
-La auditoría local revisó nombres sensibles, firmas habituales de credenciales, extensiones de pesos y directorios generados. Los pesos, datos sintéticos, PNG y métricas se guardaron fuera de Git. La referencia de Fase 6 quedó en `476bd1d`. Los cambios de Fase 7 quedaron en el árbol de trabajo de `main` y todo el historial permanece local.
+La auditoría local revisó nombres sensibles, firmas habituales de credenciales, extensiones de pesos y directorios generados. Los pesos, datos sintéticos, PNG y métricas se guardaron fuera de Git. La referencia de Fase 6 quedó en `b123e60`. Los cambios de Fase 7 quedaron en el árbol de trabajo de `main` y todo el historial permanece local.
 
 ## Modelos que conviene mantener
 

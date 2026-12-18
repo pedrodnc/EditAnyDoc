@@ -7,9 +7,9 @@
 | 2 | Edición de plantillas autorizadas, OCR CPU en español e inglés, borradores persistentes, desbordamientos y verificación de copias. Implementada y verificada con PDFs ficticios. |
 | 3 | Restauración local de páginas e imágenes, comparación OCR y exportación derivada. Implementada y verificada en Windows. |
 | 4 | Estudio IA con ComfyUI opcional, generación y edición de imágenes propias, procedencia y benchmark. Implementada y verificada en Windows. |
-| 5 y 5.1 | DOCX, edición de imágenes, composición PDF, catálogo, arbitraje GPU y revisión de exportaciones limpias. Referencia local `57a2796`. |
-| 6 | Launcher nativo para Windows, servidor de producción en loopback, servicios bajo demanda, telemetría y diagnóstico. Referencia local `476bd1d`. [Arquitectura y verificación](docs/PHASE6.md). |
-| 7 | Modelos complementarios para edición visual, perfiles locales, varias referencias, comparación entre inferencias y evaluación en RTX 5060 Ti. Referencia local `59abcdc`. [Investigación, instalación y verificación](docs/PHASE7.md). |
+| 5 y 5.1 | DOCX, edición de imágenes, composición PDF, catálogo, arbitraje GPU y revisión de exportaciones limpias. Referencia local `c2bb98c`. |
+| 6 | Launcher nativo para Windows, servidor de producción en loopback, servicios bajo demanda, telemetría y diagnóstico. Referencia local `b123e60`. [Arquitectura y verificación](docs/PHASE6.md). |
+| 7 | Modelos complementarios para edición visual, perfiles locales, varias referencias, comparación entre inferencias y evaluación en RTX 5060 Ti. Referencia local `a02b348`. [Investigación, instalación y verificación](docs/PHASE7.md). |
 | 8 | Auditoría y editor documental avanzado. Composición determinista PDF, previsualización, borradores, fuentes locales y revisión OCR. [Alcance y evidencia](docs/PHASE8.md). |
 | 9 | Prioridad máxima. Edición visible en PDF escaneados, nativos y mixtos. Selección OCR, sustitución, borrado e inserción con conservación de estilo. En curso. |
 | 9A | Arquitectura, OCR avanzado y edición interactiva. Implementada y verificada con escaneos sintéticos. [Registro y continuidad](docs/PHASE9_PROGRESS.md). |

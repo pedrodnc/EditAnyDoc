@@ -4,7 +4,7 @@
 
 La prioridad del proyecto es componer, revisar y exportar documentos propios en local. La Fase 8 se concentra en el editor de plantillas PDF de página fija y en la revisión OCR de PDF e imágenes. DOCX conserva su recorrido de Fase 5. Estudio IA y Restauración visual tienen accesos independientes.
 
-La referencia de partida es **59abcdc**, sobre **476bd1d**. Antes del commit local se ejecutaron las 105 pruebas originales, Ruff, su comprobación de formato, TypeScript y Vite. La revisión de Git incluyó el índice, el historial, los archivos sin seguimiento, las exclusiones de pesos, originales, datos de trabajo, dependencias y compilación, y una búsqueda por patrones habituales de claves. El único archivo rastreado con nombre de entorno es `.env.example`. Los JSON de modelos son manifiestos y workflows. Chrome 159 reprodujo los recorridos de Fases 2 y 5 sobre FastAPI de producción con el almacenamiento de prueba aislado.
+La referencia de partida es **a02b348**, sobre **b123e60**. Antes del commit local se ejecutaron las 105 pruebas originales, Ruff, su comprobación de formato, TypeScript y Vite. La revisión de Git incluyó el índice, el historial, los archivos sin seguimiento, las exclusiones de pesos, originales, datos de trabajo, dependencias y compilación, y una búsqueda por patrones habituales de claves. El único archivo rastreado con nombre de entorno es `.env.example`. Los JSON de modelos son manifiestos y workflows. Chrome 159 reprodujo los recorridos de Fases 2 y 5 sobre FastAPI de producción con el almacenamiento de prueba aislado.
 
 ## Auditoría funcional de la referencia
 
